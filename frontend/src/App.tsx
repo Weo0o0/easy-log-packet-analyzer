@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   analyzeScenario,
   dissectRecord,
+  exportCsv,
+  exportNote,
   fetchAlertEvidence,
   fetchGlossary,
   fetchScenarios,
@@ -11,7 +13,8 @@ import GlossaryDrawer from "./components/GlossaryDrawer";
 import Inspector from "./components/Inspector";
 import LeftRail from "./components/LeftRail";
 import MainView from "./components/MainView";
-import TopBar from "./components/TopBar";
+import TopBar, { UPLOADED_SCENARIO_VALUE } from "./components/TopBar";
+import UploadModal from "./components/UploadModal";
 import type {
   AlertItem,
   AnalyzeResponse,
@@ -44,6 +47,72 @@ const DEFAULT_TIME_SETTINGS: TimeSettings = {
 };
 const GUIDE_BANNER_TEXT =
   "예시 사건을 열어 두었어요. 표의 행을 눌러 해부하거나 다른 시나리오로 전환해 보세요.";
+const CSV_COLUMNS = ["time", "source", "kind", "src_ip", "summary", "raw"];
+const MAX_VIEWED_TERMS = 64;
+
+interface ExportFeedback {
+  kind: "success" | "error";
+  message: string;
+}
+
+function summarizeRecordText(record: RecordItem): string {
+  const f = record.fields;
+  const src = f.src ?? f.srcip ?? null;
+  const dst = f.dst ?? null;
+  const sport = f.sport ?? f.srcport ?? null;
+  const dport = f.dport ?? null;
+
+  if (src && dst) {
+    const left = sport ? `${src}:${sport}` : src;
+    const right = dport ? `${dst}:${dport}` : dst;
+    const extra = f.flags ? ` [${f.flags}]` : "";
+    return `${left} -> ${right}${extra}`;
+  }
+  if (src && f.method && f.path) {
+    const status = f.status ? ` (${f.status})` : "";
+    return `${src} ${f.method} ${f.path}${status}`;
+  }
+  if (src && f.user) {
+    const endpoint = sport ? `${src}:${sport}` : src;
+    return `${f.user} @ ${endpoint}`;
+  }
+  if (src) {
+    return sport ? `${src}:${sport}` : src;
+  }
+  if (f.user) return `계정 ${f.user}`;
+  if (f.summary) return f.summary;
+  if (f.message) return f.message;
+  return "-";
+}
+
+function safeExportStem(raw: string | null): string {
+  const cleaned = (raw ?? "upload")
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned || "upload";
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = "noopener";
+  document.body.appendChild(anchor);
+  try {
+    anchor.click();
+  } finally {
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }
+}
+
+function formatUploadedLabel(data: AnalyzeResponse): string {
+  const names = [data.log_name, data.packet_name].filter(
+    (name): name is string => Boolean(name && name.trim()),
+  );
+  return names.length > 0 ? `업로드: ${names.join(" + ")}` : "업로드 파일";
+}
 
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
@@ -330,12 +399,26 @@ export function App({ onOpenGlossary }: AppProps = {}) {
   const [glossaryLoading, setGlossaryLoading] = useState<boolean>(true);
   const [glossaryError, setGlossaryError] = useState<string | null>(null);
   const [glossaryOpen, setGlossaryOpen] = useState<boolean>(false);
+  const [viewedTerms, setViewedTerms] = useState<string[]>([]);
+
+  const [uploadOpen, setUploadOpen] = useState<boolean>(false);
+  const [isUploadedSource, setIsUploadedSource] = useState<boolean>(false);
+  const [uploadedLabel, setUploadedLabel] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState<boolean>(false);
+  const [exportFeedback, setExportFeedback] = useState<ExportFeedback | null>(
+    null,
+  );
 
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const dissectAbortRef = useRef<AbortController | null>(null);
   const evidenceAbortRef = useRef<AbortController | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
   const timeSettingsRef = useRef<TimeSettings>(DEFAULT_TIME_SETTINGS);
   const timeSettingsDirtyRef = useRef<boolean>(false);
+
+  const activeScenarioId = isUploadedSource
+    ? null
+    : (analysis?.scenario_id ?? currentScenarioId);
 
   const loadDissect = useCallback(
     async (record: RecordItem, scenarioId: string | null) => {
@@ -445,9 +528,12 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       const controller = new AbortController();
       analyzeAbortRef.current = controller;
 
+      setIsUploadedSource(false);
+      setUploadedLabel(null);
       setCurrentScenarioId(scenarioId);
       setAnalysisLoading(true);
       setAnalysisError(null);
+      setExportFeedback(null);
       setSegment("all");
       setSearchQuery("");
       setActiveChips([]);
@@ -535,6 +621,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       analyzeAbortRef.current?.abort();
       dissectAbortRef.current?.abort();
       evidenceAbortRef.current?.abort();
+      exportAbortRef.current?.abort();
     };
   }, [loadScenario]);
 
@@ -582,6 +669,25 @@ export function App({ onOpenGlossary }: AppProps = {}) {
     };
   }, []);
 
+  useEffect(() => {
+    const handleGlossaryViewed = (event: Event) => {
+      const term = (event as CustomEvent<unknown>).detail;
+      if (typeof term !== "string" || !term.trim()) return;
+      const clean = term.trim();
+      setViewedTerms((prev) => {
+        if (prev.includes(clean) || prev.length >= MAX_VIEWED_TERMS) {
+          return prev;
+        }
+        return [...prev, clean];
+      });
+    };
+
+    window.addEventListener("elpa:glossary-viewed", handleGlossaryViewed);
+    return () => {
+      window.removeEventListener("elpa:glossary-viewed", handleGlossaryViewed);
+    };
+  }, []);
+
   const handleOpenGlossary = useCallback(() => {
     setGlossaryOpen(true);
     onOpenGlossary?.();
@@ -602,9 +708,9 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       if (matchedStepIdx >= 0) {
         setEvidenceIndex(matchedStepIdx);
       }
-      void loadDissect(record, analysis?.scenario_id ?? currentScenarioId);
+      void loadDissect(record, activeScenarioId);
     },
-    [analysis?.scenario_id, currentScenarioId, evidenceSteps, loadDissect],
+    [activeScenarioId, evidenceSteps, loadDissect],
   );
 
   const handleSelectAlert = useCallback(
@@ -613,7 +719,6 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       setPivotFeedback(null);
       if (!analysis) return;
       const targetRecord = findInitialRecord(analysis.records, alert);
-      const scenarioId = analysis.scenario_id ?? currentScenarioId;
       if (targetRecord) {
         if (
           segment === "conversation" ||
@@ -625,16 +730,16 @@ export function App({ onOpenGlossary }: AppProps = {}) {
         setSelectedRecord(targetRecord);
         setHighlightedRecordId(targetRecord.record_id);
         setScrollRequestKey((prev) => prev + 1);
-        void loadDissect(targetRecord, scenarioId);
+        void loadDissect(targetRecord, activeScenarioId);
       }
       void loadEvidenceForAlert(
         alert,
-        scenarioId,
+        activeScenarioId,
         analysis.records,
         targetRecord?.record_id ?? null,
       );
     },
-    [analysis, currentScenarioId, loadDissect, loadEvidenceForAlert, segment],
+    [activeScenarioId, analysis, loadDissect, loadEvidenceForAlert, segment],
   );
 
   const unifiedEvents = useMemo(
@@ -698,11 +803,11 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       setSelectedRecord(targetRecord);
       setHighlightedRecordId(targetRecord.record_id);
       setScrollRequestKey((prev) => prev + 1);
-      void loadDissect(targetRecord, analysis.scenario_id ?? currentScenarioId);
+      void loadDissect(targetRecord, activeScenarioId);
     },
     [
+      activeScenarioId,
       analysis,
-      currentScenarioId,
       evidenceSteps,
       filteredEvents,
       loadDissect,
@@ -735,9 +840,11 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       timeSettingsRef.current = next;
       timeSettingsDirtyRef.current = true;
       setTimeSettings(next);
-      void loadScenario(currentScenarioId, next);
+      if (!isUploadedSource) {
+        void loadScenario(currentScenarioId, next);
+      }
     },
-    [currentScenarioId, loadScenario],
+    [currentScenarioId, isUploadedSource, loadScenario],
   );
 
   const handlePivotIp = useCallback(
@@ -876,7 +983,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
         setSelectedRecord(target.record);
         setHighlightedRecordId(target.record.record_id);
         setScrollRequestKey((prev) => prev + 1);
-        void loadDissect(target.record, analysis?.scenario_id ?? currentScenarioId);
+        void loadDissect(target.record, activeScenarioId);
         setPivotFeedback(
           `후속 성공·응답 행(#${target.record.line_number})으로 이동했습니다 (총 ${matches.length}건).`,
         );
@@ -904,8 +1011,8 @@ export function App({ onOpenGlossary }: AppProps = {}) {
     },
     [
       activeChips,
+      activeScenarioId,
       analysis,
-      currentScenarioId,
       loadDissect,
       searchQuery,
       segment,
@@ -914,6 +1021,199 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       unifiedEvents,
     ],
   );
+
+  const handleUploaded = useCallback(
+    (data: AnalyzeResponse) => {
+      analyzeAbortRef.current?.abort();
+      dissectAbortRef.current?.abort();
+      evidenceAbortRef.current?.abort();
+
+      setIsUploadedSource(true);
+      setUploadedLabel(formatUploadedLabel(data));
+      setCurrentScenarioId(UPLOADED_SCENARIO_VALUE);
+      setAnalysis(data);
+      setAnalysisLoading(false);
+      setAnalysisError(null);
+      setExportFeedback(null);
+      setSegment("all");
+      setSearchQuery("");
+      setActiveChips([]);
+      setTimeWindowFilter(null);
+      setPivotFeedback(null);
+      setDissect(null);
+      setDissectError(null);
+      setDissectLoading(false);
+
+      const firstAlert = data.alerts[0] ?? null;
+      const initialRecord = findInitialRecord(data.records, firstAlert);
+      setSelectedAlert(firstAlert);
+      setSelectedRecord(initialRecord);
+      setHighlightedRecordId(initialRecord?.record_id ?? null);
+      setScrollRequestKey((prev) => prev + 1);
+
+      if (initialRecord) {
+        void loadDissect(initialRecord, null);
+      }
+      void loadEvidenceForAlert(
+        firstAlert,
+        null,
+        data.records,
+        initialRecord?.record_id ?? null,
+      );
+    },
+    [loadDissect, loadEvidenceForAlert],
+  );
+
+  const tableFilteredEvents = useMemo(() => {
+    if (segment === "log") {
+      return filteredEvents.filter((ev) => ev.record.source === "log");
+    }
+    if (segment === "packet") {
+      return filteredEvents.filter((ev) => ev.record.source === "packet");
+    }
+    return filteredEvents;
+  }, [filteredEvents, segment]);
+
+  const activeFilterDescriptions = useMemo(() => {
+    const items: string[] = [...activeChips];
+    const trimmedQuery = searchQuery.trim();
+    if (trimmedQuery) {
+      items.push(`검색: ${trimmedQuery}`);
+    }
+    if (segment !== "all") {
+      const label =
+        segment === "log" ? "로그" : segment === "packet" ? "패킷" : "대화";
+      items.push(`구분: ${label}`);
+    }
+    return items;
+  }, [activeChips, searchQuery, segment]);
+
+  const handleExportCsv = useCallback(async () => {
+    if (!analysis) return;
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+
+    setExportBusy(true);
+    setExportFeedback(null);
+    try {
+      const rows = tableFilteredEvents.map((ev) => ({
+        time: ev.when ?? "",
+        source: ev.record.source,
+        kind: ev.record.kind,
+        src_ip: ev.record.fields.srcip ?? ev.record.fields.src ?? "",
+        summary: summarizeRecordText(ev.record),
+        raw: ev.record.raw,
+      }));
+      const source: "log" | "packet" | "conversation" =
+        segment === "packet"
+          ? "packet"
+          : segment === "conversation"
+            ? "conversation"
+            : "log";
+
+      const blob = await exportCsv(
+        {
+          scenario_id: activeScenarioId,
+          source,
+          columns: CSV_COLUMNS,
+          rows,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+
+      triggerBlobDownload(
+        blob,
+        `elpa-events-${safeExportStem(activeScenarioId)}.csv`,
+      );
+      setExportFeedback({
+        kind: "success",
+        message: `현재 필터 결과 ${rows.length}건을 CSV로 내보냈습니다.`,
+      });
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
+      setExportFeedback({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "CSV 내보내기에 실패했습니다.",
+      });
+    } finally {
+      if (!controller.signal.aborted) {
+        setExportBusy(false);
+      }
+    }
+  }, [activeScenarioId, analysis, segment, tableFilteredEvents]);
+
+  const handleExportNote = useCallback(async () => {
+    if (!analysis) return;
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+
+    setExportBusy(true);
+    setExportFeedback(null);
+    try {
+      const payload =
+        !isUploadedSource && activeScenarioId
+          ? {
+              scenario_id: activeScenarioId,
+              filters: activeFilterDescriptions,
+              terms: viewedTerms,
+            }
+          : {
+              scenario_id: null,
+              file_names: [analysis.log_name, analysis.packet_name].filter(
+                (name): name is string => Boolean(name),
+              ),
+              alerts: analysis.alerts.map((alert) => ({
+                rule_id: alert.rule_id,
+                track_value: alert.track_value,
+                level: alert.level,
+                category: alert.category,
+                msg: alert.msg,
+                evidence: alert.evidence,
+                confidence: alert.confidence,
+                confidence_reason: alert.confidence_reason,
+              })),
+              filters: activeFilterDescriptions,
+              terms: viewedTerms,
+            };
+
+      const blob = await exportNote(payload, controller.signal);
+      if (controller.signal.aborted) return;
+
+      triggerBlobDownload(
+        blob,
+        `elpa-study-note-${safeExportStem(activeScenarioId)}.md`,
+      );
+      setExportFeedback({
+        kind: "success",
+        message: "공부 노트(Markdown)를 내보냈습니다.",
+      });
+    } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) return;
+      setExportFeedback({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "공부 노트 내보내기에 실패했습니다.",
+      });
+    } finally {
+      if (!controller.signal.aborted) {
+        setExportBusy(false);
+      }
+    }
+  }, [
+    activeFilterDescriptions,
+    activeScenarioId,
+    analysis,
+    isUploadedSource,
+    viewedTerms,
+  ]);
 
   const queryFilters = useMemo(
     () => buildQueryFilters(activeChips, selectedRecord),
@@ -933,14 +1233,43 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       <TopBar
         scenarios={scenarios}
         currentScenarioId={currentScenarioId}
+        uploadedLabel={uploadedLabel}
         loading={analysisLoading}
         onScenarioChange={(id) => void loadScenario(id)}
+        onOpenUpload={() => setUploadOpen(true)}
         timeSettings={timeSettings}
         onApplyTimeSettings={handleApplyTimeSettings}
         tutorEnabled={tutorEnabled}
         onToggleTutor={() => setTutorEnabled((prev) => !prev)}
         onOpenGlossary={handleOpenGlossary}
+        exportDisabled={!analysis}
+        exportBusy={exportBusy}
+        onExportCsv={() => void handleExportCsv()}
+        onExportNote={() => void handleExportNote()}
       />
+
+      {exportFeedback && (
+        <div
+          className={`export-feedback${exportFeedback.kind === "error" ? " export-feedback--error" : ""}`}
+          role={exportFeedback.kind === "error" ? "alert" : "status"}
+        >
+          <p className="export-feedback__msg">
+            <span
+              className={`status-dot ${exportFeedback.kind === "error" ? "status-dot--danger" : "status-dot--ok"}`}
+              aria-hidden="true"
+            />
+            <span>{exportFeedback.message}</span>
+          </p>
+          <button
+            type="button"
+            className="export-feedback__close"
+            aria-label="내보내기 알림 닫기"
+            onClick={() => setExportFeedback(null)}
+          >
+            닫기
+          </button>
+        </div>
+      )}
 
       {bannerVisible && (
         <div className="guide-banner" role="status">
@@ -1039,6 +1368,13 @@ export function App({ onOpenGlossary }: AppProps = {}) {
         glossary={glossary}
         loading={glossaryLoading}
         error={glossaryError}
+      />
+
+      <UploadModal
+        isOpen={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        onUploaded={handleUploaded}
+        timeSettings={timeSettings}
       />
     </div>
   );

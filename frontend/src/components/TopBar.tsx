@@ -1,16 +1,26 @@
 import type { ScenarioItem, TimeSettings } from "../types/api";
+import { ExportMenu } from "./ExportMenu";
 import { TimeSettingsPopover } from "./TimeSettingsPopover";
+
+export const UPLOADED_SCENARIO_VALUE = "__uploaded__";
+export const PRO_SCENARIO_PACK_VALUE = "__pro_scenario_pack__";
 
 export interface TopBarProps {
   scenarios: ScenarioItem[];
   currentScenarioId: string;
+  uploadedLabel?: string | null;
   loading: boolean;
   onScenarioChange: (scenarioId: string) => void;
+  onOpenUpload?: () => void;
   timeSettings?: TimeSettings;
   onApplyTimeSettings?: (next: TimeSettings) => void;
   tutorEnabled?: boolean;
   onToggleTutor?: () => void;
   onOpenGlossary?: () => void;
+  exportDisabled?: boolean;
+  exportBusy?: boolean;
+  onExportCsv?: () => void;
+  onExportNote?: () => void;
 }
 
 const DEFAULT_TIME_SETTINGS: TimeSettings = {
@@ -22,15 +32,24 @@ const DEFAULT_TIME_SETTINGS: TimeSettings = {
 export function TopBar({
   scenarios,
   currentScenarioId,
+  uploadedLabel = null,
   loading,
   onScenarioChange,
+  onOpenUpload,
   timeSettings = DEFAULT_TIME_SETTINGS,
   onApplyTimeSettings,
   tutorEnabled = true,
   onToggleTutor,
   onOpenGlossary,
+  exportDisabled = false,
+  exportBusy = false,
+  onExportCsv,
+  onExportNote,
 }: TopBarProps) {
-  const hasCurrentOption = scenarios.some((s) => s.id === currentScenarioId);
+  const isUploaded =
+    currentScenarioId === UPLOADED_SCENARIO_VALUE && Boolean(uploadedLabel);
+  const hasCurrentOption =
+    isUploaded || scenarios.some((s) => s.id === currentScenarioId);
 
   return (
     <header className="topbar" role="banner">
@@ -46,9 +65,21 @@ export function TopBar({
             id="topbar-scenario-select"
             className="topbar__select"
             value={currentScenarioId}
-            disabled={loading && scenarios.length === 0}
-            onChange={(event) => onScenarioChange(event.target.value)}
+            disabled={loading && scenarios.length === 0 && !isUploaded}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (
+                next === PRO_SCENARIO_PACK_VALUE ||
+                next === UPLOADED_SCENARIO_VALUE
+              ) {
+                return;
+              }
+              onScenarioChange(next);
+            }}
           >
+            {isUploaded && uploadedLabel && (
+              <option value={UPLOADED_SCENARIO_VALUE}>{uploadedLabel}</option>
+            )}
             {!hasCurrentOption && (
               <option value={currentScenarioId}>
                 {scenarios.length === 0 ? "시나리오 불러오는 중..." : currentScenarioId}
@@ -59,11 +90,22 @@ export function TopBar({
                 {scenario.title}
               </option>
             ))}
+            <option value={PRO_SCENARIO_PACK_VALUE} disabled>
+              실전 시나리오 팩 (준비 중)
+            </option>
           </select>
         </label>
       </div>
 
       <nav className="topbar__actions" aria-label="콘솔 기능">
+        <button
+          type="button"
+          className="topbar__btn"
+          onClick={onOpenUpload}
+        >
+          내 파일 올리기
+        </button>
+
         <TimeSettingsPopover
           settings={timeSettings}
           disabled={loading}
@@ -90,15 +132,12 @@ export function TopBar({
           <kbd className="topbar__kbd mono">Cmd+K</kbd>
         </button>
 
-        <button
-          type="button"
-          className="topbar__stub-btn"
-          disabled
-          aria-disabled="true"
-          title="PR 4에서 제공 예정"
-        >
-          내보내기
-        </button>
+        <ExportMenu
+          disabled={exportDisabled || loading}
+          busy={exportBusy}
+          onExportCsv={onExportCsv}
+          onExportNote={onExportNote}
+        />
       </nav>
     </header>
   );

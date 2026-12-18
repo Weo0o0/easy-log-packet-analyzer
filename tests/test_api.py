@@ -217,3 +217,212 @@ def test_analyze_scenario_time_query_validation():
         assert client.post("/api/analyze/scenario/ssh_repeated_fail", params={"window_seconds": bad_win}).status_code == 400
     for ok_win in (1, 60):
         assert client.post("/api/analyze/scenario/ssh_repeated_fail", params={"window_seconds": ok_win}).status_code == 200
+
+
+def test_allowed_origins_env_precedence_and_wildcard_rejection(monkeypatch):
+    monkeypatch.delenv("ELPA_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.delenv("ELPA_CORS_ORIGINS", raising=False)
+    assert main._load_cors_origins() == ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    monkeypatch.setenv("ELPA_CORS_ORIGINS", "https://legacy.example.com/")
+    assert main._load_cors_origins() == ["https://legacy.example.com"]
+
+    monkeypatch.setenv(
+        "ELPA_ALLOWED_ORIGINS",
+        "https://app.example.com/, *, https://*.example.com, ftp://bad.example.com, http://, http://127.0.0.1:5173",
+    )
+    assert main._load_cors_origins() == ["https://app.example.com", "http://127.0.0.1:5173"]
+
+    monkeypatch.setenv("ELPA_ALLOWED_ORIGINS", "*")
+    assert main._load_cors_origins() == []
+
+
+def test_upload_original_filename_evtx_and_cleanup(monkeypatch, tmp_path):
+    created = []
+    real_named_temp = tempfile.NamedTemporaryFile
+
+    def named_temp(*args, **kwargs):
+        kwargs["dir"] = tmp_path
+        handle = real_named_temp(*args, **kwargs)
+        created.append(handle.name)
+        return handle
+
+    monkeypatch.setattr(main.tempfile, "NamedTemporaryFile", named_temp)
+
+    # Original basename returned instead of temp file name
+    res = client.post(
+        "/api/analyze/upload",
+        files={"log_file": ("auth.log", b"Feb 25 10:00:00 host sshd[1]: Failed password for root from 192.0.2.10 port 22 ssh2\n")},
+    )
+    assert res.status_code == 200
+    assert res.json()["log_name"] == "auth.log"
+
+    # .evtx extension automatically routes to read_evtx even when log_type defaults to sshd
+    evtx_called = []
+    real_read_evtx = main.read_evtx
+
+    def spy_read_evtx(path: str):
+        evtx_called.append(path)
+        return real_read_evtx(path)
+
+    monkeypatch.setattr(main, "read_evtx", spy_read_evtx)
+    evtx_res = client.post(
+        "/api/analyze/upload",
+        files={"log_file": ("security.evtx", b"not-a-valid-evtx-header")},
+    )
+    assert evtx_res.status_code == 200
+    body = evtx_res.json()
+    assert evtx_called and body["log_name"] == "security.evtx"
+    assert body["summary"]["unparsed_count"] >= 1
+
+    # Explicit log_type="evtx" is accepted
+    evtx_explicit = client.post(
+        "/api/analyze/upload",
+        files={"log_file": ("winlog.evtx", b"short")},
+        data={"log_type": "evtx"},
+    )
+    assert evtx_explicit.status_code == 200
+    assert evtx_explicit.json()["log_name"] == "winlog.evtx"
+
+    assert created and all(not __import__("pathlib").Path(p).exists() for p in created)
+
+
+def test_export_csv_filtered_rows_formula_sanitization_and_limits():
+    res = client.post(
+        "/api/export/csv",
+        json={
+            "source": "log",
+            "columns": ["번호", "출발지", "요약"],
+            "rows": [
+                {"번호": 1, "출발지": "203.0.113.50", "요약": "=CMD|' /C calc'!A0"},
+                {"번호": 2, "출발지": "+1+1", "요약": "-2+2"},
+                {"번호": 3, "출발지": "@SUM(A1:A2)", "요약": "\tmalicious"},
+            ],
+        },
+    )
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/csv; charset=utf-8")
+    assert res.headers["content-disposition"] == 'attachment; filename="elpa-export.csv"'
+    text = res.content.decode("utf-8-sig")
+    assert "'=CMD|' /C calc'!A0" in text
+    assert "'+1+1" in text
+    assert "'-2+2" in text
+    assert "'@SUM(A1:A2)" in text
+    assert "'\tmalicious" in text
+
+    # Backward-compatible scenario export also includes Content-Disposition
+    scenario_res = client.post("/api/export/csv", json={"scenario_id": "ssh_repeated_fail"})
+    assert scenario_res.status_code == 200
+    assert scenario_res.headers["content-disposition"] == 'attachment; filename="elpa-export.csv"'
+
+    # Validation limits
+    assert client.post("/api/export/csv", json={"rows": "bad", "columns": ["a"]}).status_code == 400
+    assert client.post("/api/export/csv", json={"rows": [{"a": {"nested": 1}}], "columns": ["a"]}).status_code == 400
+    assert client.post("/api/export/csv", json={"rows": [{"a": "x" * 5000}], "columns": ["a"]}).status_code == 400
+    assert client.post("/api/export/csv", json={"rows": [{"a": "1"}], "columns": [f"c{i}" for i in range(31)]}).status_code == 400
+    assert client.post("/api/export/csv", json={"rows": [{}] * 5001, "columns": ["a"]}).status_code == 400
+
+
+def test_export_note_custom_uploaded_session_and_validation():
+    res = client.post(
+        "/api/export/note",
+        json={
+            "file_names": ["uploaded_auth.log", "capture.pcap"],
+            "alerts": [
+                {
+                    "rule_id": "R-001",
+                    "alert_id": "R-001:1",
+                    "msg": "SSH 로그인 실패 반복",
+                    "evidence": [1, 2, 3],
+                    "confidence": "높음",
+                    "verdict": "후속 성공 없음",
+                }
+            ],
+            "filters": ["srcip == 203.0.113.50"],
+            "terms": ["상태.정상"],
+        },
+    )
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/markdown")
+    assert res.headers["content-disposition"] == 'attachment; filename="elpa-study-note.md"'
+    text = res.text
+    assert "uploaded\\_auth\\.log" in text
+    assert "capture\\.pcap" in text
+    assert "SSH 로그인 실패 반복" in text
+    assert "근거: 1, 2, 3" in text
+    assert "203\\.0\\.113\\.50" in text
+
+    # Explicit scenario_id: None uses custom uploaded payload
+    none_res = client.post(
+        "/api/export/note",
+        json={"scenario_id": None, "file_names": ["a.log"], "alerts": [], "filters": [], "terms": []},
+    )
+    assert none_res.status_code == 200
+    assert "a\\.log" in none_res.text
+
+    # Backward-compatible scenario note also includes Content-Disposition
+    scenario_note = client.post("/api/export/note", json={"scenario_id": "ssh_repeated_fail"})
+    assert scenario_note.status_code == 200
+    assert scenario_note.headers["content-disposition"] == 'attachment; filename="elpa-study-note.md"'
+
+    # Invalid custom payloads rejected
+    for bad_payload in (
+        {"file_names": "not-a-list"},
+        {"alerts": "not-a-list"},
+        {"alerts": [{"msg": 123}]},
+        {"alerts": [{"msg": "ok", "evidence": [True]}]},
+        {"alerts": [{"msg": "ok", "evidence": ["1"]}]},
+    ):
+        assert client.post("/api/export/note", json=bad_payload).status_code == 400
+
+
+def test_frontend_export_contract_note_flat_terms_and_csv_columns():
+    note_res = client.post(
+        "/api/export/note",
+        json={
+            "scenario_id": None,
+            "file_names": ["nginx_access.log"],
+            "alerts": [
+                {
+                    "rule_id": "R-WEB",
+                    "track_value": "192.0.2.88",
+                    "level": "중간",
+                    "category": "웹 접근",
+                    "msg": "관리자 경로 반복 접근",
+                    "evidence": [1],
+                    "confidence": "중간",
+                    "confidence_reason": "401 응답 반복",
+                }
+            ],
+            "filters": ["검색: 192.0.2.88"],
+            "terms": ["종류", "TCP", "미등록용어"],
+        },
+    )
+    assert note_res.status_code == 200
+    body = note_res.text
+    assert "- :" not in body
+    assert "- 종류: 로그 이벤트 또는 네트워크 프로토콜입니다\\." in body
+    assert "- TCP: 데이터가 빠짐없이 순서대로 도착하는지 확인하며 보내는 방식입니다\\." in body
+    assert "- 미등록용어: 설명 없음" in body
+    assert "관리자 경로 반복 접근 (근거: 1; 신뢰도: 중간)" in body
+
+    csv_res = client.post(
+        "/api/export/csv",
+        json={
+            "scenario_id": None,
+            "source": "log",
+            "columns": ["time", "source", "kind", "src_ip", "summary", "raw"],
+            "rows": [
+                {
+                    "time": "2026-03-10T11:00:00+09:00",
+                    "source": "log",
+                    "kind": "access.log",
+                    "src_ip": "192.0.2.88",
+                    "summary": "=HYPERLINK(\"http://evil\")",
+                    "raw": "raw line",
+                }
+            ],
+        },
+    )
+    assert csv_res.status_code == 200
+    assert "'=HYPERLINK" in csv_res.content.decode("utf-8-sig")
