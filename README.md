@@ -16,8 +16,10 @@
 ```bash
 python3.11 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m streamlit run app.py
+.venv/bin/python -m streamlit run app.py --server.address 127.0.0.1
 ```
+
+로컬에서 실행할 때는 내 컴퓨터에서만 열리도록 `--server.address 127.0.0.1` 을 붙여요. 공개 웹 배포에서는 이 옵션이 필요 없어요.
 
 테스트:
 ```bash
