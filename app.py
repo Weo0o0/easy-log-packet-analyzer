@@ -47,6 +47,7 @@ from elpa.layer_help import (
     load_scenarios,
     render_layer_help,
 )
+from elpa.dissector import render_dissector_html
 from elpa.learning import load_learning
 from elpa.notes import StudyNote, render_note
 
@@ -116,6 +117,14 @@ def _show_layer_help(item, source: str) -> None:
     layer_help = replace(layer_help, notes=(*layer_help.notes, *notices))
     with st.container(border=True):
         st.markdown(render_layer_help(layer_help), unsafe_allow_html=True)
+
+
+def _show_row_detail(record: Record, source: str) -> None:
+    left, right = st.columns(2)
+    with left:
+        _show_layer_help(record, source)
+    with right:
+        st.markdown(render_dissector_html(record), unsafe_allow_html=True)
 
 
 def _show_parse_notices(result: ParseResult, *, packets: bool = False) -> None:
@@ -678,7 +687,7 @@ with analysis_tab:
                     event = _render_selectable_table(rows, HELP, key="log_table") if visible else None
                     selected = event.selection.rows if event is not None else []
                     if len(selected) == 1:
-                        _show_layer_help(visible[selected[0]], "log")
+                        _show_row_detail(visible[selected[0]], "log")
                     previous = st.session_state.get("prev_log_rows", [])
                     st.session_state["prev_log_rows"] = list(selected)
                     if selected != previous:
@@ -725,7 +734,7 @@ with analysis_tab:
                     event = _render_selectable_table(rows, HELP, key="packet_table") if visible else None
                     selected = event.selection.rows if event is not None else []
                     if len(selected) == 1:
-                        _show_layer_help(visible[selected[0]], "packet")
+                        _show_row_detail(visible[selected[0]], "packet")
                     previous = st.session_state.get("prev_packet_rows", [])
                     st.session_state["prev_packet_rows"] = list(selected)
                     if selected != previous:
