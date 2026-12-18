@@ -99,7 +99,7 @@ def test_streamlit_upload_config():
     config = (ROOT / ".streamlit/config.toml").read_text(encoding="utf-8")
 
     assert "maxUploadSize = 10" in config
-    assert 'address = "127.0.0.1"' in config
+    assert "address" not in config
     assert "gatherUsageStats = false" in config
 
 
