@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   analyzeScenario,
   dissectRecord,
+  fetchAlertEvidence,
+  fetchGlossary,
   fetchScenarios,
   type DissectRequest,
 } from "./api/client";
+import GlossaryDrawer from "./components/GlossaryDrawer";
 import Inspector from "./components/Inspector";
 import LeftRail from "./components/LeftRail";
 import MainView from "./components/MainView";
@@ -13,13 +16,32 @@ import type {
   AlertItem,
   AnalyzeResponse,
   DissectResponse,
+  EvidenceStep,
+  GlossaryMap,
+  QueryFilterCond,
   RecordItem,
   ScenarioItem,
   SegmentKind,
+  TimeSettings,
   UnifiedEvent,
 } from "./types/api";
 
+export interface AppProps {
+  onOpenGlossary?: () => void;
+}
+
+interface TimeWindowFilter {
+  centerMs: number;
+  windowSeconds: number;
+  chipLabel: string;
+}
+
 const DEFAULT_SCENARIO_ID = "ssh_repeated_fail";
+const DEFAULT_TIME_SETTINGS: TimeSettings = {
+  log_tz: "Asia/Seoul",
+  sshd_year: null,
+  window_seconds: 5,
+};
 const GUIDE_BANNER_TEXT =
   "예시 사건을 열어 두었어요. 표의 행을 눌러 해부하거나 다른 시나리오로 전환해 보세요.";
 
@@ -45,18 +67,56 @@ function buildDissectPayload(
   };
 }
 
+function findRecordForEvidenceNumber(
+  records: RecordItem[],
+  lineNumber: number,
+  alert: AlertItem | null,
+): RecordItem | null {
+  const preferPacket = alert?.rule_id === "R-002";
+  if (preferPacket) {
+    const packetMatch = records.find(
+      (record) => record.source === "packet" && record.line_number === lineNumber,
+    );
+    if (packetMatch) return packetMatch;
+  } else {
+    const logMatch = records.find(
+      (record) => record.source === "log" && record.line_number === lineNumber,
+    );
+    if (logMatch) return logMatch;
+  }
+  return records.find((record) => record.line_number === lineNumber) ?? null;
+}
+
 function findInitialRecord(
   records: RecordItem[],
   alert: AlertItem | null,
 ): RecordItem | null {
   if (alert && alert.evidence.length > 0) {
-    const firstEvidenceLine = alert.evidence[0];
-    const matched = records.find(
-      (record) => record.line_number === firstEvidenceLine,
-    );
+    const matched = findRecordForEvidenceNumber(records, alert.evidence[0], alert);
     if (matched) return matched;
   }
   return records[0] ?? null;
+}
+
+function buildFallbackEvidenceSteps(
+  alert: AlertItem,
+  records: RecordItem[],
+): EvidenceStep[] {
+  const total = alert.evidence.length;
+  return alert.evidence.map((num, idx) => {
+    const rec = findRecordForEvidenceNumber(records, num, alert);
+    return {
+      index: idx + 1,
+      total,
+      when: null,
+      when_text: "시각 정보 없음",
+      number: num,
+      summary: rec ? `#${num} ${rec.raw}` : `#${num}`,
+      explanation: `${idx + 1}번째 근거(${total}개 중)`,
+      related_packets: [],
+      chain: [],
+    };
+  });
 }
 
 function buildUnifiedEvents(
@@ -103,7 +163,19 @@ function buildUnifiedEvents(
   return indexed.map((item) => item.event);
 }
 
-function matchesFilterToken(event: UnifiedEvent, rawToken: string): boolean {
+function matchesFilterToken(
+  event: UnifiedEvent,
+  rawToken: string,
+  timeWindowFilter: TimeWindowFilter | null,
+): boolean {
+  if (timeWindowFilter && rawToken === timeWindowFilter.chipLabel) {
+    return (
+      event.timestampMs !== null &&
+      Math.abs(event.timestampMs - timeWindowFilter.centerMs) <=
+        timeWindowFilter.windowSeconds * 1000
+    );
+  }
+
   const token = rawToken.trim().toLowerCase();
   if (!token) return true;
 
@@ -118,6 +190,17 @@ function matchesFilterToken(event: UnifiedEvent, rawToken: string): boolean {
       }
       if (fieldKey === "kind") {
         return record.kind.toLowerCase().includes(fieldVal);
+      }
+      if (fieldKey === "srcip" || fieldKey === "src") {
+        const srcip = record.fields.srcip?.toLowerCase();
+        const src = record.fields.src?.toLowerCase();
+        return srcip === fieldVal || src === fieldVal;
+      }
+      if (fieldKey === "ip") {
+        const srcip = record.fields.srcip?.toLowerCase();
+        const src = record.fields.src?.toLowerCase();
+        const dst = record.fields.dst?.toLowerCase();
+        return srcip === fieldVal || src === fieldVal || dst === fieldVal;
       }
       const direct = record.fields[fieldKey];
       if (typeof direct === "string") {
@@ -152,7 +235,64 @@ function matchesFilterToken(event: UnifiedEvent, rawToken: string): boolean {
   return false;
 }
 
-export function App() {
+function formatClockLabel(when: string | null, ms: number): string {
+  if (when) {
+    const match = /T(\d{2}:\d{2}:\d{2})/.exec(when);
+    if (match) return match[1];
+  }
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+function endpointIp(endpoint: string): string {
+  const ep = endpoint.trim();
+  if (!ep) return "";
+  if (ep.startsWith("[") && ep.includes("]:")) {
+    return ep.slice(1, ep.indexOf("]:"));
+  }
+  const lastColon = ep.lastIndexOf(":");
+  if (lastColon > 0 && ep.indexOf(":") === lastColon) {
+    return ep.slice(0, lastColon);
+  }
+  return ep;
+}
+
+function isIpChip(chip: string): boolean {
+  return /^(srcip|src|ip):/i.test(chip);
+}
+
+function buildQueryFilters(
+  activeChips: string[],
+  selectedRecord: RecordItem | null,
+): QueryFilterCond[] {
+  const result: QueryFilterCond[] = [];
+  for (const chip of activeChips) {
+    const trimmed = chip.trim();
+    if (!trimmed || trimmed.startsWith("±")) continue;
+    const sep = trimmed.search(/[:=]/);
+    if (sep <= 0) continue;
+    const rawField = trimmed.slice(0, sep).trim().toLowerCase();
+    const value = trimmed.slice(sep + 1).trim();
+    if (!rawField || !value) continue;
+    let field = rawField;
+    if (rawField === "ip") {
+      field = selectedRecord?.source === "log" ? "srcip" : "src";
+    } else if (
+      rawField === "sport" ||
+      rawField === "dport" ||
+      rawField === "srcport"
+    ) {
+      field = "port";
+    }
+    result.push({ field, op: "==", value });
+  }
+  return result;
+}
+
+export function App({ onOpenGlossary }: AppProps = {}) {
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
   const [currentScenarioId, setCurrentScenarioId] =
     useState<string>(DEFAULT_SCENARIO_ID);
@@ -169,11 +309,33 @@ export function App() {
   const [segment, setSegment] = useState<SegmentKind>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [activeChips, setActiveChips] = useState<string[]>([]);
+  const [timeWindowFilter, setTimeWindowFilter] =
+    useState<TimeWindowFilter | null>(null);
   const [railCollapsed, setRailCollapsed] = useState<boolean>(false);
   const [bannerVisible, setBannerVisible] = useState<boolean>(true);
 
+  const [timeSettings, setTimeSettings] =
+    useState<TimeSettings>(DEFAULT_TIME_SETTINGS);
+  const [tutorEnabled, setTutorEnabled] = useState<boolean>(true);
+  const [evidenceSteps, setEvidenceSteps] = useState<EvidenceStep[]>([]);
+  const [evidenceIndex, setEvidenceIndex] = useState<number>(0);
+  const [evidenceLoading, setEvidenceLoading] = useState<boolean>(false);
+  const [highlightedRecordId, setHighlightedRecordId] = useState<string | null>(
+    null,
+  );
+  const [scrollRequestKey, setScrollRequestKey] = useState<number>(0);
+  const [pivotFeedback, setPivotFeedback] = useState<string | null>(null);
+
+  const [glossary, setGlossary] = useState<GlossaryMap>({});
+  const [glossaryLoading, setGlossaryLoading] = useState<boolean>(true);
+  const [glossaryError, setGlossaryError] = useState<string | null>(null);
+  const [glossaryOpen, setGlossaryOpen] = useState<boolean>(false);
+
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const dissectAbortRef = useRef<AbortController | null>(null);
+  const evidenceAbortRef = useRef<AbortController | null>(null);
+  const timeSettingsRef = useRef<TimeSettings>(DEFAULT_TIME_SETTINGS);
+  const timeSettingsDirtyRef = useRef<boolean>(false);
 
   const loadDissect = useCallback(
     async (record: RecordItem, scenarioId: string | null) => {
@@ -208,10 +370,78 @@ export function App() {
     [],
   );
 
+  const loadEvidenceForAlert = useCallback(
+    async (
+      alert: AlertItem | null,
+      scenarioId: string | null,
+      records: RecordItem[],
+      currentRecordId: string | null,
+    ) => {
+      evidenceAbortRef.current?.abort();
+
+      if (!alert) {
+        setEvidenceSteps([]);
+        setEvidenceIndex(0);
+        setEvidenceLoading(false);
+        return;
+      }
+
+      const fallbackSteps = buildFallbackEvidenceSteps(alert, records);
+      setEvidenceSteps(fallbackSteps);
+      setEvidenceIndex(0);
+
+      if (!scenarioId) {
+        setEvidenceLoading(false);
+        return;
+      }
+
+      const controller = new AbortController();
+      evidenceAbortRef.current = controller;
+      setEvidenceLoading(true);
+
+      try {
+        const response = await fetchAlertEvidence(
+          alert.alert_id,
+          scenarioId,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+
+        const validSteps = response.steps.filter((step) => step.number > 0);
+        const resolved = validSteps.length > 0 ? validSteps : fallbackSteps;
+        setEvidenceSteps(resolved);
+        setEvidenceIndex(0);
+
+        if (resolved.length > 0) {
+          const firstTarget = findRecordForEvidenceNumber(
+            records,
+            resolved[0].number,
+            alert,
+          );
+          if (firstTarget && firstTarget.record_id !== currentRecordId) {
+            setSelectedRecord(firstTarget);
+            setHighlightedRecordId(firstTarget.record_id);
+            setScrollRequestKey((prev) => prev + 1);
+            void loadDissect(firstTarget, scenarioId);
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted || isAbortError(error)) return;
+        // Fallback to alert.evidence already set above without breaking UI.
+      } finally {
+        if (!controller.signal.aborted) {
+          setEvidenceLoading(false);
+        }
+      }
+    },
+    [loadDissect],
+  );
+
   const loadScenario = useCallback(
-    async (scenarioId: string) => {
+    async (scenarioId: string, overrideSettings?: TimeSettings) => {
       analyzeAbortRef.current?.abort();
       dissectAbortRef.current?.abort();
+      evidenceAbortRef.current?.abort();
       const controller = new AbortController();
       analyzeAbortRef.current = controller;
 
@@ -221,14 +451,28 @@ export function App() {
       setSegment("all");
       setSearchQuery("");
       setActiveChips([]);
+      setTimeWindowFilter(null);
       setSelectedAlert(null);
       setSelectedRecord(null);
       setDissect(null);
       setDissectError(null);
       setDissectLoading(false);
+      setEvidenceSteps([]);
+      setEvidenceIndex(0);
+      setEvidenceLoading(false);
+      setHighlightedRecordId(null);
+      setPivotFeedback(null);
+
+      const querySettings =
+        overrideSettings ??
+        (timeSettingsDirtyRef.current ? timeSettingsRef.current : undefined);
 
       try {
-        const data = await analyzeScenario(scenarioId, controller.signal);
+        const data = await analyzeScenario(
+          scenarioId,
+          controller.signal,
+          querySettings,
+        );
         if (controller.signal.aborted) return;
 
         setAnalysis(data);
@@ -236,10 +480,18 @@ export function App() {
         const initialRecord = findInitialRecord(data.records, firstAlert);
         setSelectedAlert(firstAlert);
         setSelectedRecord(initialRecord);
+        setHighlightedRecordId(initialRecord?.record_id ?? null);
 
+        const resolvedScenarioId = data.scenario_id ?? scenarioId;
         if (initialRecord) {
-          void loadDissect(initialRecord, data.scenario_id ?? scenarioId);
+          void loadDissect(initialRecord, resolvedScenarioId);
         }
+        void loadEvidenceForAlert(
+          firstAlert,
+          resolvedScenarioId,
+          data.records,
+          initialRecord?.record_id ?? null,
+        );
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error)) return;
         setAnalysis(null);
@@ -254,7 +506,7 @@ export function App() {
         }
       }
     },
-    [loadDissect],
+    [loadDissect, loadEvidenceForAlert],
   );
 
   useEffect(() => {
@@ -282,38 +534,122 @@ export function App() {
       scenariosController.abort();
       analyzeAbortRef.current?.abort();
       dissectAbortRef.current?.abort();
+      evidenceAbortRef.current?.abort();
     };
   }, [loadScenario]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setGlossaryLoading(true);
+    setGlossaryError(null);
+
+    fetchGlossary(controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setGlossary(data);
+        }
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setGlossaryError(
+          error instanceof Error
+            ? error.message
+            : "용어 사전을 불러오지 못했습니다.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setGlossaryLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setGlossaryOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  const handleOpenGlossary = useCallback(() => {
+    setGlossaryOpen(true);
+    onOpenGlossary?.();
+  }, [onOpenGlossary]);
+
+  const handleCloseGlossary = useCallback(() => {
+    setGlossaryOpen(false);
+  }, []);
 
   const handleSelectRecord = useCallback(
     (record: RecordItem) => {
       setSelectedRecord(record);
+      setHighlightedRecordId(record.record_id);
+      setPivotFeedback(null);
+      const matchedStepIdx = evidenceSteps.findIndex(
+        (step) => step.number === record.line_number,
+      );
+      if (matchedStepIdx >= 0) {
+        setEvidenceIndex(matchedStepIdx);
+      }
       void loadDissect(record, analysis?.scenario_id ?? currentScenarioId);
     },
-    [analysis?.scenario_id, currentScenarioId, loadDissect],
+    [analysis?.scenario_id, currentScenarioId, evidenceSteps, loadDissect],
   );
 
   const handleSelectAlert = useCallback(
     (alert: AlertItem) => {
       setSelectedAlert(alert);
+      setPivotFeedback(null);
       if (!analysis) return;
       const targetRecord = findInitialRecord(analysis.records, alert);
+      const scenarioId = analysis.scenario_id ?? currentScenarioId;
       if (targetRecord) {
+        if (
+          segment === "conversation" ||
+          (segment === "log" && targetRecord.source !== "log") ||
+          (segment === "packet" && targetRecord.source !== "packet")
+        ) {
+          setSegment("all");
+        }
         setSelectedRecord(targetRecord);
-        void loadDissect(targetRecord, analysis.scenario_id ?? currentScenarioId);
+        setHighlightedRecordId(targetRecord.record_id);
+        setScrollRequestKey((prev) => prev + 1);
+        void loadDissect(targetRecord, scenarioId);
       }
+      void loadEvidenceForAlert(
+        alert,
+        scenarioId,
+        analysis.records,
+        targetRecord?.record_id ?? null,
+      );
     },
-    [analysis, currentScenarioId, loadDissect],
+    [analysis, currentScenarioId, loadDissect, loadEvidenceForAlert, segment],
   );
-
-  const handleRemoveChip = useCallback((chip: string) => {
-    setActiveChips((prev) => prev.filter((item) => item !== chip));
-  }, []);
 
   const unifiedEvents = useMemo(
     () => buildUnifiedEvents(analysis, selectedAlert),
     [analysis, selectedAlert],
   );
+
+  const selectedEvent = useMemo(() => {
+    if (!selectedRecord) return null;
+    return (
+      unifiedEvents.find(
+        (ev) => ev.record.record_id === selectedRecord.record_id,
+      ) ?? null
+    );
+  }, [unifiedEvents, selectedRecord]);
 
   const filteredEvents = useMemo(() => {
     const query = searchQuery.trim();
@@ -321,12 +657,276 @@ export function App() {
       return unifiedEvents;
     }
     return unifiedEvents.filter((event) => {
-      if (query && !matchesFilterToken(event, query)) {
+      if (query && !matchesFilterToken(event, query, timeWindowFilter)) {
         return false;
       }
-      return activeChips.every((chip) => matchesFilterToken(event, chip));
+      return activeChips.every((chip) =>
+        matchesFilterToken(event, chip, timeWindowFilter),
+      );
     });
-  }, [unifiedEvents, searchQuery, activeChips]);
+  }, [unifiedEvents, searchQuery, activeChips, timeWindowFilter]);
+
+  const jumpToEvidenceIndex = useCallback(
+    (nextIndex: number) => {
+      if (!analysis || evidenceSteps.length === 0) return;
+      const clamped = Math.min(Math.max(nextIndex, 0), evidenceSteps.length - 1);
+      const step = evidenceSteps[clamped];
+      setEvidenceIndex(clamped);
+      setPivotFeedback(null);
+
+      const targetRecord = findRecordForEvidenceNumber(
+        analysis.records,
+        step.number,
+        selectedAlert,
+      );
+      if (!targetRecord) return;
+
+      if (
+        segment === "conversation" ||
+        (segment === "log" && targetRecord.source !== "log") ||
+        (segment === "packet" && targetRecord.source !== "packet")
+      ) {
+        setSegment("all");
+      }
+
+      if (!filteredEvents.some((ev) => ev.record.record_id === targetRecord.record_id)) {
+        setSearchQuery("");
+        setActiveChips([]);
+        setTimeWindowFilter(null);
+      }
+
+      setSelectedRecord(targetRecord);
+      setHighlightedRecordId(targetRecord.record_id);
+      setScrollRequestKey((prev) => prev + 1);
+      void loadDissect(targetRecord, analysis.scenario_id ?? currentScenarioId);
+    },
+    [
+      analysis,
+      currentScenarioId,
+      evidenceSteps,
+      filteredEvents,
+      loadDissect,
+      segment,
+      selectedAlert,
+    ],
+  );
+
+  const handleEvidencePrev = useCallback(() => {
+    jumpToEvidenceIndex(evidenceIndex - 1);
+  }, [evidenceIndex, jumpToEvidenceIndex]);
+
+  const handleEvidenceNext = useCallback(() => {
+    jumpToEvidenceIndex(evidenceIndex + 1);
+  }, [evidenceIndex, jumpToEvidenceIndex]);
+
+  const handleRemoveChip = useCallback(
+    (chip: string) => {
+      setActiveChips((prev) => prev.filter((item) => item !== chip));
+      if (timeWindowFilter && timeWindowFilter.chipLabel === chip) {
+        setTimeWindowFilter(null);
+      }
+      setPivotFeedback(null);
+    },
+    [timeWindowFilter],
+  );
+
+  const handleApplyTimeSettings = useCallback(
+    (next: TimeSettings) => {
+      timeSettingsRef.current = next;
+      timeSettingsDirtyRef.current = true;
+      setTimeSettings(next);
+      void loadScenario(currentScenarioId, next);
+    },
+    [currentScenarioId, loadScenario],
+  );
+
+  const handlePivotIp = useCallback(
+    (ip: string) => {
+      const prefix = selectedRecord?.fields.srcip === ip ? "srcip" : "src";
+      const chip = `${prefix}:${ip}`;
+      setActiveChips((prev) => [...prev.filter((c) => !isIpChip(c)), chip]);
+      if (segment === "conversation") {
+        setSegment("all");
+      }
+      setPivotFeedback(`${ip} 기준 필터를 적용했습니다.`);
+    },
+    [selectedRecord, segment],
+  );
+
+  const handlePivotWindow = useCallback(
+    (event: UnifiedEvent) => {
+      if (event.timestampMs === null) return;
+      const clock = formatClockLabel(event.when, event.timestampMs);
+      const chipLabel = `±${timeSettings.window_seconds}초 @ ${clock}`;
+      setTimeWindowFilter({
+        centerMs: event.timestampMs,
+        windowSeconds: timeSettings.window_seconds,
+        chipLabel,
+      });
+      setActiveChips((prev) => [
+        ...prev.filter((c) => !c.startsWith("±")),
+        chipLabel,
+      ]);
+      if (segment === "conversation") {
+        setSegment("all");
+      }
+      setPivotFeedback(
+        `선택 시각(${clock}) 기준 ±${timeSettings.window_seconds}초 범위를 적용했습니다.`,
+      );
+    },
+    [segment, timeSettings.window_seconds],
+  );
+
+  const handlePivotFollowup = useCallback(
+    (record: RecordItem) => {
+      const ip =
+        record.fields.srcip ?? record.fields.src ?? selectedAlert?.track_value ?? null;
+      if (!ip) return;
+
+      const refEvent =
+        unifiedEvents.find((ev) => ev.record.record_id === record.record_id) ??
+        null;
+      const refMs = refEvent?.timestampMs ?? null;
+      const refLine = record.line_number;
+
+      const isAfter = (ev: UnifiedEvent): boolean => {
+        if (ev.record.record_id === record.record_id) return false;
+        if (refMs !== null && ev.timestampMs !== null) {
+          return (
+            ev.timestampMs > refMs ||
+            (ev.timestampMs === refMs && ev.record.line_number > refLine)
+          );
+        }
+        return ev.record.line_number > refLine;
+      };
+
+      const sfConvs = (analysis?.conversations ?? []).filter(
+        (conv) =>
+          conv.state === "SF" &&
+          (endpointIp(conv.a) === ip || endpointIp(conv.b) === ip),
+      );
+      const sfPacketNums = new Set<number>(
+        sfConvs.flatMap((conv) => conv.packet_numbers),
+      );
+      const verdictEvidenceSet = new Set<number>(
+        selectedAlert?.track_value === ip ? selectedAlert.verdict_evidence : [],
+      );
+
+      const directSuccesses: UnifiedEvent[] = [];
+      const packetResponses: UnifiedEvent[] = [];
+
+      for (const ev of unifiedEvents) {
+        if (ev.record.record_id === record.record_id) continue;
+
+        if (verdictEvidenceSet.has(ev.record.line_number)) {
+          directSuccesses.push(ev);
+          continue;
+        }
+
+        if (!isAfter(ev)) continue;
+
+        if (ev.record.source === "log") {
+          const sameIp = ev.record.fields.srcip === ip;
+          const status = (ev.record.fields.status ?? "").trim();
+          const isSuccessLog =
+            ev.record.kind.includes("성공") ||
+            /\bAccepted\b/i.test(ev.record.raw) ||
+            /^2\d\d$/.test(status);
+          if (sameIp && isSuccessLog) {
+            directSuccesses.push(ev);
+          }
+          continue;
+        }
+
+        if (ev.record.source === "packet") {
+          const isResponseToIp = ev.record.fields.dst === ip;
+          const isSfPacket = sfPacketNums.has(ev.record.line_number);
+          const isTcpAck =
+            (ev.record.fields.src === ip || ev.record.fields.dst === ip) &&
+            (ev.record.fields.flags ?? "").includes("A");
+          if (isResponseToIp || isSfPacket || isTcpAck) {
+            packetResponses.push(ev);
+          }
+        }
+      }
+
+      const matches = [...directSuccesses, ...packetResponses];
+      if (matches.length > 0) {
+        const target = matches[0];
+        if (
+          segment === "conversation" ||
+          (segment === "log" && target.record.source !== "log") ||
+          (segment === "packet" && target.record.source !== "packet")
+        ) {
+          setSegment("all");
+        }
+
+        const hiddenByFilters =
+          (searchQuery.trim() !== "" &&
+            !matchesFilterToken(target, searchQuery, timeWindowFilter)) ||
+          activeChips.some(
+            (chip) => !matchesFilterToken(target, chip, timeWindowFilter),
+          );
+        if (hiddenByFilters) {
+          setSearchQuery("");
+          setActiveChips([]);
+          setTimeWindowFilter(null);
+        }
+
+        setSelectedRecord(target.record);
+        setHighlightedRecordId(target.record.record_id);
+        setScrollRequestKey((prev) => prev + 1);
+        void loadDissect(target.record, analysis?.scenario_id ?? currentScenarioId);
+        setPivotFeedback(
+          `후속 성공·응답 행(#${target.record.line_number})으로 이동했습니다 (총 ${matches.length}건).`,
+        );
+        return;
+      }
+
+      if (sfConvs.length > 0) {
+        const chip = `${record.fields.srcip === ip ? "srcip" : "src"}:${ip}`;
+        setActiveChips((prev) => [...prev.filter((c) => !isIpChip(c)), chip]);
+        setSegment("conversation");
+        setPivotFeedback(
+          `${ip}의 연결 성립(SF) 대화 ${sfConvs.length}건을 표시합니다.`,
+        );
+        return;
+      }
+
+      const chip = `${record.fields.srcip === ip ? "srcip" : "src"}:${ip}`;
+      setActiveChips((prev) => [...prev.filter((c) => !isIpChip(c)), chip]);
+      if (segment === "conversation") {
+        setSegment("all");
+      }
+      setPivotFeedback(
+        `같은 IP(${ip})의 후속 성공·응답 기록이 확인되지 않았습니다.`,
+      );
+    },
+    [
+      activeChips,
+      analysis,
+      currentScenarioId,
+      loadDissect,
+      searchQuery,
+      segment,
+      selectedAlert,
+      timeWindowFilter,
+      unifiedEvents,
+    ],
+  );
+
+  const queryFilters = useMemo(
+    () => buildQueryFilters(activeChips, selectedRecord),
+    [activeChips, selectedRecord],
+  );
+
+  const queryFilename = useMemo(() => {
+    if (!analysis) return null;
+    if (selectedRecord?.source === "log" && selectedRecord.kind === "access.log") {
+      return analysis.log_name ?? analysis.packet_name ?? null;
+    }
+    return analysis.packet_name ?? analysis.log_name ?? null;
+  }, [analysis, selectedRecord]);
 
   return (
     <div className="app-shell">
@@ -335,6 +935,11 @@ export function App() {
         currentScenarioId={currentScenarioId}
         loading={analysisLoading}
         onScenarioChange={(id) => void loadScenario(id)}
+        timeSettings={timeSettings}
+        onApplyTimeSettings={handleApplyTimeSettings}
+        tutorEnabled={tutorEnabled}
+        onToggleTutor={() => setTutorEnabled((prev) => !prev)}
+        onOpenGlossary={handleOpenGlossary}
       />
 
       {bannerVisible && (
@@ -397,17 +1002,44 @@ export function App() {
               selectedRecordId={selectedRecord?.record_id ?? null}
               onSelectRecord={handleSelectRecord}
               selectedAlert={selectedAlert}
+              evidenceSteps={evidenceSteps}
+              evidenceIndex={evidenceIndex}
+              evidenceLoading={evidenceLoading}
+              onEvidencePrev={handleEvidencePrev}
+              onEvidenceNext={handleEvidenceNext}
+              highlightedRecordId={highlightedRecordId}
+              scrollRequestKey={scrollRequestKey}
+              glossary={glossary}
             />
           )}
         </main>
 
         <Inspector
           selectedRecord={selectedRecord}
+          selectedEvent={selectedEvent}
+          selectedAlert={selectedAlert}
           dissect={dissect}
           loading={dissectLoading}
           error={dissectError}
+          windowSeconds={timeSettings.window_seconds}
+          tutorEnabled={tutorEnabled}
+          onPivotIp={handlePivotIp}
+          onPivotWindow={handlePivotWindow}
+          onPivotFollowup={handlePivotFollowup}
+          pivotFeedback={pivotFeedback}
+          glossary={glossary}
+          filters={queryFilters}
+          filename={queryFilename}
         />
       </div>
+
+      <GlossaryDrawer
+        isOpen={glossaryOpen}
+        onClose={handleCloseGlossary}
+        glossary={glossary}
+        loading={glossaryLoading}
+        error={glossaryError}
+      />
     </div>
   );
 }

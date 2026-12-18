@@ -1,5 +1,9 @@
-import type { CSSProperties } from "react";
-import type { InspectorProps } from "../types/api";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { translateQuery } from "../api/client";
+import type { InspectorProps, QueryTranslateResponse } from "../types/api";
+import { lookupExactGlossaryTerm } from "../utils/glossary";
+import { GlossaryTooltip } from "./GlossaryTooltip";
+import { QueryCopyPanel } from "./QueryCopyPanel";
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
@@ -86,11 +90,101 @@ const statusBoxStyle: CSSProperties = {
 
 export function Inspector({
   selectedRecord,
+  selectedEvent = null,
+  selectedAlert = null,
   dissect,
   loading,
   error,
+  windowSeconds = 5,
+  tutorEnabled = true,
+  onPivotIp,
+  onPivotWindow,
+  onPivotFollowup,
+  pivotFeedback = null,
+  glossary = {},
+  filters = [],
+  filename = null,
 }: InspectorProps) {
+  const [translatedQuery, setTranslatedQuery] =
+    useState<QueryTranslateResponse | null>(null);
+  const [queryLoading, setQueryLoading] = useState<boolean>(false);
+  const [queryError, setQueryError] = useState<string | null>(null);
+
+  const filtersKey = useMemo(() => JSON.stringify(filters), [filters]);
+  const hasQueryInput =
+    filters.length > 0 || selectedRecord !== null || selectedAlert !== null;
+
+  useEffect(() => {
+    if (!hasQueryInput) {
+      setTranslatedQuery(null);
+      setQueryLoading(false);
+      setQueryError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setQueryLoading(true);
+    setQueryError(null);
+
+    translateQuery(
+      {
+        filters,
+        filename,
+        selected_alert: selectedAlert,
+        selected_record: selectedRecord,
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setTranslatedQuery(res);
+        }
+      })
+      .catch((err) => {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        setTranslatedQuery(null);
+        setQueryError(
+          err instanceof Error
+            ? err.message
+            : "번역 쿼리를 불러오지 못했습니다.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setQueryLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+    // filtersKey captures structural equality of filters array.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtersKey, filename, selectedAlert, selectedRecord, hasQueryInput]);
+
   const isLog = selectedRecord?.source === "log";
+  const pivotIp =
+    selectedRecord?.fields.srcip ?? selectedRecord?.fields.src ?? null;
+  const followupIp = pivotIp ?? selectedAlert?.track_value ?? null;
+  const canPivotWindow =
+    selectedEvent !== null && selectedEvent.timestampMs !== null;
+
+  const tutorWhy =
+    selectedAlert?.why?.trim() ||
+    (selectedRecord
+      ? `선택한 ${isLog ? "로그" : "패킷"}의 출발지·종류·시각 흐름을 확인합니다.`
+      : "");
+  const tutorNext =
+    selectedAlert?.next_steps?.trim() ||
+    "같은 IP의 전후 기록과 후속 성공·응답 여부를 비교하세요.";
+  const tutorCaution =
+    selectedAlert?.caution?.trim() ||
+    "단일 기록만으로 공격을 단정하지 말고 정상 작업 여부를 함께 확인하세요.";
 
   return (
     <aside className="inspector-pane inspector" aria-label="선택한 기록 해부" style={asideStyle}>
@@ -139,13 +233,98 @@ export function Inspector({
                 </h3>
                 {selectedRecord.kind && (
                   <span style={{ fontSize: "11px", color: "#9ca3af" }}>
-                    {selectedRecord.kind}
+                    <GlossaryTooltip
+                      text={selectedRecord.kind}
+                      glossary={glossary}
+                      align="right"
+                    />
                   </span>
                 )}
               </div>
               <pre className="monospace" style={rawBoxStyle}>
                 {selectedRecord.raw}
               </pre>
+            </section>
+          )}
+
+          {selectedRecord && (
+            <section className="pivot-section" aria-label="1클릭 피벗">
+              <h3 style={sectionTitleStyle}>1클릭 피벗</h3>
+              <div className="pivot-actions">
+                <button
+                  type="button"
+                  className="pivot-btn"
+                  disabled={!pivotIp}
+                  title={
+                    pivotIp
+                      ? `${pivotIp}만 보기`
+                      : "선택한 행에 출발지 IP가 없습니다"
+                  }
+                  onClick={() => {
+                    if (pivotIp) onPivotIp?.(pivotIp);
+                  }}
+                >
+                  이 IP만 보기
+                </button>
+                <button
+                  type="button"
+                  className="pivot-btn mono"
+                  disabled={!canPivotWindow}
+                  title={
+                    canPivotWindow
+                      ? `선택 행 시각 기준 ±${windowSeconds}초 범위 보기`
+                      : "선택한 행에 시각 정보가 없습니다"
+                  }
+                  onClick={() => {
+                    if (selectedEvent && selectedEvent.timestampMs !== null) {
+                      onPivotWindow?.(selectedEvent);
+                    }
+                  }}
+                >
+                  ±{windowSeconds}초 주변 보기
+                </button>
+                <button
+                  type="button"
+                  className="pivot-btn"
+                  disabled={!followupIp}
+                  title={
+                    followupIp
+                      ? `${followupIp}의 후속 성공·응답 확인`
+                      : "출발지 IP가 없어 후속 성공을 확인할 수 없습니다"
+                  }
+                  onClick={() => onPivotFollowup?.(selectedRecord)}
+                >
+                  후속 성공 확인
+                </button>
+              </div>
+              {pivotFeedback && (
+                <p className="pivot-feedback" role="status">
+                  {pivotFeedback}
+                </p>
+              )}
+            </section>
+          )}
+
+          {tutorEnabled && (selectedAlert || selectedRecord) && (
+            <section className="tutor-box" aria-label="튜터 해설">
+              <h3 style={sectionTitleStyle}>튜터 해설</h3>
+              <dl className="tutor-box__list">
+                <div className="tutor-box__row">
+                  <dt className="tutor-box__term">왜 봐야 하나요</dt>
+                  <dd className="tutor-box__desc">{tutorWhy}</dd>
+                </div>
+                <div className="tutor-box__row">
+                  <dt className="tutor-box__term">다음 확인 단계</dt>
+                  <dd className="tutor-box__desc">{tutorNext}</dd>
+                </div>
+                <div className="tutor-box__row">
+                  <dt className="tutor-box__term">오해 주의</dt>
+                  <dd className="tutor-box__desc">{tutorCaution}</dd>
+                </div>
+              </dl>
+              <p className="tutor-box__disclaimer">
+                자동 참고용이며 최종 판단은 사람이 합니다.
+              </p>
             </section>
           )}
 
@@ -180,67 +359,94 @@ export function Inspector({
                   gap: "8px",
                 }}
               >
-                {dissect.pieces.map((piece) => (
-                  <li
-                    key={`${piece.number}-${piece.label}`}
-                    style={{
-                      padding: "8px 10px",
-                      backgroundColor: "#1c2129",
-                      border: "1px solid #2a303a",
-                      borderRadius: "6px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "5px",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span
+                {dissect.pieces.map((piece) => {
+                  const exactLabelMatch = lookupExactGlossaryTerm(
+                    piece.label,
+                    glossary,
+                  );
+                  const exactTextMatch = lookupExactGlossaryTerm(
+                    piece.text,
+                    glossary,
+                  );
+                  return (
+                    <li
+                      key={`${piece.number}-${piece.label}`}
+                      style={{
+                        padding: "8px 10px",
+                        backgroundColor: "#1c2129",
+                        border: "1px solid #2a303a",
+                        borderRadius: "6px",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "5px",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <span
+                          className="monospace"
+                          style={{
+                            fontFamily: MONO_FONT,
+                            fontSize: "11px",
+                            padding: "1px 5px",
+                            borderRadius: "4px",
+                            backgroundColor: "#0f1115",
+                            border: "1px solid #3b82f6",
+                            color: "#e5e7eb",
+                          }}
+                        >
+                          {piece.number}
+                        </span>
+                        <span style={{ fontSize: "12px", fontWeight: 600, color: "#e5e7eb" }}>
+                          {exactLabelMatch ? (
+                            <GlossaryTooltip
+                              text={piece.label}
+                              term={exactLabelMatch.term}
+                              glossary={glossary}
+                            />
+                          ) : (
+                            piece.label
+                          )}
+                        </span>
+                      </div>
+
+                      <code
                         className="monospace"
                         style={{
                           fontFamily: MONO_FONT,
-                          fontSize: "11px",
-                          padding: "1px 5px",
+                          fontSize: "12px",
+                          padding: "4px 6px",
                           borderRadius: "4px",
                           backgroundColor: "#0f1115",
-                          border: "1px solid #3b82f6",
+                          border: "1px solid #2a303a",
                           color: "#e5e7eb",
+                          wordBreak: "break-all",
                         }}
                       >
-                        {piece.number}
-                      </span>
-                      <span style={{ fontSize: "12px", fontWeight: 600, color: "#e5e7eb" }}>
-                        {piece.label}
-                      </span>
-                    </div>
+                        {exactTextMatch ? (
+                          <GlossaryTooltip
+                            text={piece.text}
+                            term={exactTextMatch.term}
+                            glossary={glossary}
+                            mono
+                          />
+                        ) : (
+                          piece.text
+                        )}
+                      </code>
 
-                    <code
-                      className="monospace"
-                      style={{
-                        fontFamily: MONO_FONT,
-                        fontSize: "12px",
-                        padding: "4px 6px",
-                        borderRadius: "4px",
-                        backgroundColor: "#0f1115",
-                        border: "1px solid #2a303a",
-                        color: "#e5e7eb",
-                        wordBreak: "break-all",
-                      }}
-                    >
-                      {piece.text}
-                    </code>
-
-                    <p
-                      style={{
-                        margin: 0,
-                        fontSize: "12px",
-                        lineHeight: 1.45,
-                        color: "#9ca3af",
-                      }}
-                    >
-                      {piece.explanation}
-                    </p>
-                  </li>
-                ))}
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: "12px",
+                          lineHeight: 1.45,
+                          color: "#9ca3af",
+                        }}
+                      >
+                        {piece.explanation}
+                      </p>
+                    </li>
+                  );
+                })}
               </ol>
             ) : dissect ? (
               <div style={{ ...statusBoxStyle, color: "#9ca3af" }}>
@@ -253,6 +459,14 @@ export function Inspector({
             )}
           </section>
         </>
+      )}
+
+      {hasQueryInput && (
+        <QueryCopyPanel
+          query={translatedQuery}
+          loading={queryLoading}
+          error={queryError}
+        />
       )}
     </aside>
   );

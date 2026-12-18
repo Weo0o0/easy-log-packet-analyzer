@@ -1,7 +1,12 @@
 import type {
   AnalyzeResponse,
   DissectResponse,
+  EvidenceResponse,
+  GlossaryMap,
+  QueryTranslateRequest,
+  QueryTranslateResponse,
   ScenarioItem,
+  TimeSettings,
 } from "../types/api";
 
 export type DissectRequest =
@@ -52,11 +57,36 @@ export function fetchScenarios(signal?: AbortSignal): Promise<ScenarioItem[]> {
 export function analyzeScenario(
   scenarioId: string,
   signal?: AbortSignal,
+  timeSettings?: Partial<TimeSettings>,
 ): Promise<AnalyzeResponse> {
-  return requestJson<AnalyzeResponse>(
-    `/api/analyze/scenario/${encodeURIComponent(scenarioId)}`,
+  const params = new URLSearchParams();
+  if (timeSettings?.log_tz) {
+    params.set("log_tz", timeSettings.log_tz);
+  }
+  if (timeSettings?.sshd_year != null) {
+    params.set("sshd_year", String(timeSettings.sshd_year));
+  }
+  if (timeSettings?.window_seconds != null) {
+    params.set("window_seconds", String(timeSettings.window_seconds));
+  }
+  const query = params.toString();
+  const url = `/api/analyze/scenario/${encodeURIComponent(scenarioId)}${query ? `?${query}` : ""}`;
+  return requestJson<AnalyzeResponse>(url, {
+    method: "POST",
+    signal,
+  });
+}
+
+export function fetchAlertEvidence(
+  alertId: string,
+  scenarioId: string,
+  signal?: AbortSignal,
+): Promise<EvidenceResponse> {
+  const params = new URLSearchParams({ scenario_id: scenarioId });
+  return requestJson<EvidenceResponse>(
+    `/api/alerts/${encodeURIComponent(alertId)}/evidence?${params.toString()}`,
     {
-      method: "POST",
+      method: "GET",
       signal,
     },
   );
@@ -69,6 +99,41 @@ export function dissectRecord(
   return requestJson<DissectResponse>("/api/records/dissect", {
     method: "POST",
     body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+export function fetchGlossary(signal?: AbortSignal): Promise<GlossaryMap> {
+  return requestJson<GlossaryMap>("/api/glossary", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function translateQuery(
+  payload: QueryTranslateRequest,
+  signal?: AbortSignal,
+): Promise<QueryTranslateResponse> {
+  // Backend _parse_record rejects extra RecordItem keys (record_id, source).
+  const selectedRecord = payload.selected_record
+    ? {
+        line_number: payload.selected_record.line_number,
+        kind: payload.selected_record.kind,
+        fields: payload.selected_record.fields,
+        raw: payload.selected_record.raw,
+      }
+    : null;
+
+  const body = {
+    filters: payload.filters ?? [],
+    filename: payload.filename ?? null,
+    selected_alert: payload.selected_alert ?? null,
+    selected_record: selectedRecord,
+  };
+
+  return requestJson<QueryTranslateResponse>("/api/query/translate", {
+    method: "POST",
+    body: JSON.stringify(body),
     signal,
   });
 }

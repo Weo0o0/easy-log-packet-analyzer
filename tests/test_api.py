@@ -200,3 +200,20 @@ def test_json_endpoints_reject_malformed_and_oversize_without_stacktrace():
         headers={"content-type": "application/json", "content-length": str(main._MAX_JSON_BYTES + 1)},
     )
     assert big_json.status_code == 413
+
+
+def test_analyze_scenario_time_query_validation():
+    for bad_tz in ("Asia", "Etc", "", "../etc/passwd", "/etc/passwd", "Mars/Phobos", "a" * 65):
+        res = client.post("/api/analyze/scenario/ssh_repeated_fail", params={"log_tz": bad_tz})
+        assert res.status_code == 400
+    assert client.post("/api/analyze/scenario/ssh_repeated_fail", params={"log_tz": "UTC"}).status_code == 200
+
+    for bad_year in (1969, 2101):
+        assert client.post("/api/analyze/scenario/ssh_repeated_fail", params={"sshd_year": bad_year}).status_code == 400
+    for ok_year in (1970, 2100):
+        assert client.post("/api/analyze/scenario/ssh_repeated_fail", params={"sshd_year": ok_year}).status_code == 200
+
+    for bad_win in (-1, 0, 61):
+        assert client.post("/api/analyze/scenario/ssh_repeated_fail", params={"window_seconds": bad_win}).status_code == 400
+    for ok_win in (1, 60):
+        assert client.post("/api/analyze/scenario/ssh_repeated_fail", params={"window_seconds": ok_win}).status_code == 200
