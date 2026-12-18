@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import bisect
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from elpa.layer_help import _esc
 from elpa.models import Record
@@ -211,6 +212,11 @@ def build_incident_lecture(
     if not isinstance(window, int) or isinstance(window, bool):
         window = 5
 
+    valid_packet_points = [p for p in packet_points if p.when is not None]
+    valid_packet_points.sort(key=lambda p: p.when.timestamp() if isinstance(p.when, datetime) else float("inf"))
+    sorted_packet_times = [p.when for p in valid_packet_points]
+    sorted_packet_numbers = [p.number for p in valid_packet_points]
+
     steps: list[LectureStep] = []
     for pos, (point, rec) in enumerate(ordered, start=1):
         when = point.when if isinstance(point.when, datetime) else None
@@ -218,6 +224,15 @@ def build_incident_lecture(
         related: list[int] = []
         if is_packet:
             related = [point.number]
+        elif when is not None and sorted_packet_times:
+            try:
+                low = when - timedelta(seconds=window)
+                high = when + timedelta(seconds=window)
+                left = bisect.bisect_left(sorted_packet_times, low)
+                right = bisect.bisect_right(sorted_packet_times, high)
+                related = sorted(sorted_packet_numbers[left:right])
+            except (OSError, OverflowError, TypeError, ValueError):
+                related = sorted(numbers_near(packet_points, when, window))
         elif packet_points and when is not None:
             try:
                 related = sorted(numbers_near(packet_points, when, window))
