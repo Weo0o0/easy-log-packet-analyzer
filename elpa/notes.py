@@ -46,8 +46,24 @@ def render_note(note: StudyNote) -> str:
     lines.extend(f"- {_safe(value)}" for value in note.filters)
     lines.extend(["", "## 배운 용어"])
     for term in note.terms:
-        group, _, key = term.partition(".")
-        meaning = help_data.get(group, {}).get(key, "설명 없음")
+        if "." in term:
+            group, _, key = term.partition(".")
+            entry = help_data.get(group, {}).get(key)
+        else:
+            key = term
+            entry = next(
+                (
+                    help_data[group][key]
+                    for group in ("상태", "열", "용어")
+                    if isinstance(help_data.get(group), dict) and key in help_data[group]
+                ),
+                None,
+            )
+        meaning = (
+            entry.get("뜻", "설명 없음")
+            if isinstance(entry, dict)
+            else (entry if isinstance(entry, str) and entry else "설명 없음")
+        )
         lines.append(f"- {_safe(key)}: {_safe(meaning)}")
     lines.extend(["", f"만든 시각: {_safe(note.created_at.isoformat())}"])
     return "\n".join(lines) + "\n"

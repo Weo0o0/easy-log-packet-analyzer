@@ -334,7 +334,7 @@ async def analyze_upload(
             if upload is None:
                 continue
             suffix = _safe_upload_suffix(upload.filename)
-            names[key] = Path(upload.filename).name if upload.filename else f"uploaded_{key}{suffix}"
+            names[key] = (Path(upload.filename).name if upload.filename else "") or f"uploaded_{key}{suffix}"
             temp = tempfile.NamedTemporaryFile(delete=False, prefix="elpa_", suffix=suffix)
             paths[key] = Path(temp.name)
             try:
@@ -347,15 +347,15 @@ async def analyze_upload(
                 temp.close()
         if log_file and (log_file.filename or "").lower().endswith(".evtx"):
             log_type = "evtx"
-        if packet_file and log_file and log_type == "sshd":
-            packets = read_pcap(str(paths["packet"])).records
-            if packets and packets[0].fields.get("time"):
-                try:
-                    year = datetime.fromtimestamp(float(packets[0].fields["time"]), timezone.utc).year
-                    settings = TimeSettings(log_tz=log_tz, sshd_year=year, window_seconds=window_seconds)
-                except (ValueError, OverflowError, OSError):
-                    pass
         try:
+            if packet_file and log_file and log_type == "sshd":
+                packets = read_pcap(str(paths["packet"])).records
+                if packets and packets[0].fields.get("time"):
+                    try:
+                        year = datetime.fromtimestamp(float(packets[0].fields["time"]), timezone.utc).year
+                        settings = TimeSettings(log_tz=log_tz, sshd_year=year, window_seconds=window_seconds)
+                    except (ValueError, OverflowError, OSError):
+                        pass
             data = _sources(
                 paths.get("log"),
                 paths.get("packet"),
@@ -370,11 +370,11 @@ async def analyze_upload(
             del data[key]
         return data
     finally:
+        for path in paths.values():
+            path.unlink(missing_ok=True)
         for upload in (log_file, packet_file):
             if upload is not None:
                 await upload.close()
-        for path in paths.values():
-            path.unlink(missing_ok=True)
 
 
 def _get_record(record_id: str, scenario_id: str | None) -> tuple[Record, str, dict]:

@@ -11,11 +11,13 @@ export interface ExportCsvPayload {
 
 export interface ExportNoteAlert {
   rule_id?: string;
-  title: string;
-  severity?: string;
-  summary?: string;
-  verdict?: string;
-  evidence_lines?: number[];
+  track_value?: string;
+  level?: string;
+  category?: string;
+  msg: string;
+  evidence?: number[];
+  confidence?: string;
+  confidence_reason?: string;
 }
 
 export interface ExportNotePayload {

@@ -447,14 +447,28 @@ describe("PR 4 upload, export, and quiet placeholders", () => {
     const noteBody = JSON.parse(String(noteCall?.[1]?.body ?? "{}")) as {
       scenario_id: string | null;
       file_names?: string[];
-      alerts?: Array<{ rule_id?: string; title: string; evidence_lines?: number[] }>;
+      alerts?: Array<{
+        rule_id?: string;
+        track_value?: string;
+        level?: string;
+        category?: string;
+        msg: string;
+        evidence?: number[];
+        confidence?: string;
+        confidence_reason?: string;
+      }>;
     };
     expect(noteBody.scenario_id).toBeNull();
     expect(noteBody.file_names).toEqual(["nginx_access.log"]);
-    expect(noteBody.alerts?.[0]).toMatchObject({
+    expect(noteBody.alerts?.[0]).toEqual({
       rule_id: "R-WEB",
-      title: "관리자 경로 반복 접근",
-      evidence_lines: [1],
+      track_value: "192.0.2.88",
+      level: "중간",
+      category: "웹 접근",
+      msg: "관리자 경로 반복 접근",
+      evidence: [1],
+      confidence: "중간",
+      confidence_reason: "401 응답 반복",
     });
     expect(
       await screen.findByText("공부 노트(Markdown)를 내보냈습니다."),

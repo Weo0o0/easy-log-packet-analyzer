@@ -374,3 +374,55 @@ def test_export_note_custom_uploaded_session_and_validation():
         {"alerts": [{"msg": "ok", "evidence": ["1"]}]},
     ):
         assert client.post("/api/export/note", json=bad_payload).status_code == 400
+
+
+def test_frontend_export_contract_note_flat_terms_and_csv_columns():
+    note_res = client.post(
+        "/api/export/note",
+        json={
+            "scenario_id": None,
+            "file_names": ["nginx_access.log"],
+            "alerts": [
+                {
+                    "rule_id": "R-WEB",
+                    "track_value": "192.0.2.88",
+                    "level": "중간",
+                    "category": "웹 접근",
+                    "msg": "관리자 경로 반복 접근",
+                    "evidence": [1],
+                    "confidence": "중간",
+                    "confidence_reason": "401 응답 반복",
+                }
+            ],
+            "filters": ["검색: 192.0.2.88"],
+            "terms": ["종류", "TCP", "미등록용어"],
+        },
+    )
+    assert note_res.status_code == 200
+    body = note_res.text
+    assert "- :" not in body
+    assert "- 종류: 로그 이벤트 또는 네트워크 프로토콜입니다\\." in body
+    assert "- TCP: 데이터가 빠짐없이 순서대로 도착하는지 확인하며 보내는 방식입니다\\." in body
+    assert "- 미등록용어: 설명 없음" in body
+    assert "관리자 경로 반복 접근 (근거: 1; 신뢰도: 중간)" in body
+
+    csv_res = client.post(
+        "/api/export/csv",
+        json={
+            "scenario_id": None,
+            "source": "log",
+            "columns": ["time", "source", "kind", "src_ip", "summary", "raw"],
+            "rows": [
+                {
+                    "time": "2026-03-10T11:00:00+09:00",
+                    "source": "log",
+                    "kind": "access.log",
+                    "src_ip": "192.0.2.88",
+                    "summary": "=HYPERLINK(\"http://evil\")",
+                    "raw": "raw line",
+                }
+            ],
+        },
+    )
+    assert csv_res.status_code == 200
+    assert "'=HYPERLINK" in csv_res.content.decode("utf-8-sig")
