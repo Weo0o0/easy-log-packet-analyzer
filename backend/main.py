@@ -13,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFi
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from elpa import build_conversations, read_pcap, read_text_log
+from elpa import build_conversations, read_evtx, read_pcap, read_text_log
 from elpa.export import (
     CONVERSATION_COLUMNS,
     LOG_COLUMNS,
@@ -28,7 +28,7 @@ from elpa.lecture import build_incident_lecture
 from elpa.limits import MAX_FILE_BYTES
 from elpa.models import Record
 from elpa.notes import StudyNote, render_note
-from elpa.rules import evaluate_rules, load_rules
+from elpa.rules import Alert, evaluate_rules, load_rules
 from elpa.timeline import TimeSettings, build_timeline
 from elpa.tooltip import load_glossary
 
@@ -38,6 +38,10 @@ _MAX_JSON_BYTES = 1 * 1024 * 1024
 _MAX_ITEMS = 64
 _MAX_STR_LEN = 256
 _MAX_RAW_LEN = 16384
+_MAX_EXPORT_ROWS = 5000
+_MAX_EXPORT_COLUMNS = 30
+_MAX_CELL_LEN = 4096
+_DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
 _ALLOWED_SOURCES = frozenset({"log", "packet", "pcap", "sshd", "access", "evtx", "conversation"})
 _ALLOWED_SUFFIXES = frozenset({".log", ".txt", ".pcap", ".pcapng", ".evtx"})
 app = FastAPI(title="ELPA API")
@@ -47,14 +51,28 @@ def _parse_cors_origins(raw: str) -> list[str]:
     origins = []
     for item in raw.split(","):
         origin = item.strip().rstrip("/")
-        if origin and "*" not in origin and origin.startswith(("http://", "https://")):
+        if (
+            origin
+            and "*" not in origin
+            and origin.startswith(("http://", "https://"))
+            and len(origin.split("://", 1)[1]) > 0
+            and not any(ch.isspace() for ch in origin)
+            and origin not in origins
+        ):
             origins.append(origin)
     return origins
 
 
-_origins = _parse_cors_origins(
-    os.getenv("ELPA_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-)
+def _load_cors_origins() -> list[str]:
+    raw = os.getenv("ELPA_ALLOWED_ORIGINS")
+    if raw is None or not raw.strip():
+        raw = os.getenv("ELPA_CORS_ORIGINS")
+    if raw is None or not raw.strip():
+        raw = _DEFAULT_CORS_ORIGINS
+    return _parse_cors_origins(raw)
+
+
+_origins = _load_cors_origins()
 
 
 @app.exception_handler(Exception)
@@ -81,6 +99,7 @@ app.add_middleware(
     allow_credentials=bool(_origins),
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Accept"],
+    expose_headers=["Content-Disposition"],
 )
 
 
@@ -96,8 +115,21 @@ def _safe_data(value: Any) -> Any:
     return value
 
 
-def _sources(log_path: Path | None, packet_path: Path | None, log_type: str, settings: TimeSettings):
-    log_result = read_text_log(str(log_path), log_type) if log_path else None
+def _sources(
+    log_path: Path | None,
+    packet_path: Path | None,
+    log_type: str,
+    settings: TimeSettings,
+    *,
+    log_name: str | None = None,
+    packet_name: str | None = None,
+):
+    if not log_path:
+        log_result = None
+    elif log_type == "evtx":
+        log_result = read_evtx(str(log_path))
+    else:
+        log_result = read_text_log(str(log_path), log_type)
     packet_result = read_pcap(str(packet_path)) if packet_path else None
     logs = log_result.records if log_result else []
     packets = packet_result.records if packet_result else []
@@ -133,8 +165,8 @@ def _sources(log_path: Path | None, packet_path: Path | None, log_type: str, set
     }
     return {
         "scenario_id": None,
-        "log_name": log_path.name if log_path else None,
-        "packet_name": packet_path.name if packet_path else None,
+        "log_name": log_name if log_name is not None else (log_path.name if log_path else None),
+        "packet_name": packet_name if packet_name is not None else (packet_path.name if packet_path else None),
         "records": records,
         "alerts": alert_data,
         "conversations": [_safe_data(item) for item in conversations],
@@ -269,8 +301,8 @@ def _parse_record(raw_rec: Any) -> Record:
     return Record(line_number=line_number, kind=kind, fields=clean_fields, raw=raw_text)
 
 
-def _str_list(value: Any, name: str, *, allow_empty: bool = True) -> list[str]:
-    if not isinstance(value, list) or len(value) > _MAX_ITEMS or (not allow_empty and not value):
+def _str_list(value: Any, name: str, *, allow_empty: bool = True, max_items: int = _MAX_ITEMS) -> list[str]:
+    if not isinstance(value, list) or len(value) > max_items or (not allow_empty and not value):
         raise HTTPException(400, f"{name} 형식이 올바르지 않습니다")
     if not all(isinstance(item, str) and len(item) <= _MAX_STR_LEN for item in value):
         raise HTTPException(400, f"{name} 항목은 {_MAX_STR_LEN}자 이하 문자열이어야 합니다")
@@ -288,19 +320,21 @@ async def analyze_upload(
 ):
     if not log_file and not packet_file:
         raise HTTPException(400, "로그 파일 또는 패킷 파일을 선택해 주세요")
-    if log_type not in ("sshd", "access"):
-        raise HTTPException(400, "log_type은 sshd 또는 access여야 합니다")
+    if log_type not in ("sshd", "access", "evtx"):
+        raise HTTPException(400, "log_type은 sshd, access, evtx 중 하나여야 합니다")
     if not 1 <= window_seconds <= 60:
         raise HTTPException(400, "window_seconds는 1~60 사이여야 합니다")
     _validate_tz(log_tz)
     settings = TimeSettings(log_tz=log_tz, sshd_year=datetime.now().year, window_seconds=window_seconds)
     paths: dict[str, Path] = {}
+    names: dict[str, str] = {}
     total = 0
     try:
         for key, upload in (("log", log_file), ("packet", packet_file)):
             if upload is None:
                 continue
             suffix = _safe_upload_suffix(upload.filename)
+            names[key] = Path(upload.filename).name if upload.filename else f"uploaded_{key}{suffix}"
             temp = tempfile.NamedTemporaryFile(delete=False, prefix="elpa_", suffix=suffix)
             paths[key] = Path(temp.name)
             try:
@@ -311,6 +345,8 @@ async def analyze_upload(
                     temp.write(chunk)
             finally:
                 temp.close()
+        if log_file and (log_file.filename or "").lower().endswith(".evtx"):
+            log_type = "evtx"
         if packet_file and log_file and log_type == "sshd":
             packets = read_pcap(str(paths["packet"])).records
             if packets and packets[0].fields.get("time"):
@@ -320,7 +356,14 @@ async def analyze_upload(
                 except (ValueError, OverflowError, OSError):
                     pass
         try:
-            data = _sources(paths.get("log"), paths.get("packet"), log_type, settings)
+            data = _sources(
+                paths.get("log"),
+                paths.get("packet"),
+                log_type,
+                settings,
+                log_name=names.get("log"),
+                packet_name=names.get("packet"),
+            )
         except (ValueError, OSError):
             raise HTTPException(400, "업로드한 파일을 분석할 수 없습니다")
         for key in ("_logs", "_packets", "_alerts", "_rules", "_settings", "_log_type"):
@@ -441,33 +484,131 @@ def glossary():
     return load_glossary()
 
 
+def _parse_export_rows(raw_rows: Any, columns: list[str]) -> list[dict[str, str]]:
+    if not isinstance(raw_rows, list) or len(raw_rows) > _MAX_EXPORT_ROWS:
+        raise HTTPException(400, f"rows는 최대 {_MAX_EXPORT_ROWS}개 이하 목록이어야 합니다")
+    col_set = set(columns)
+    cleaned: list[dict[str, str]] = []
+    for row in raw_rows:
+        if not isinstance(row, dict) or len(row) > _MAX_ITEMS:
+            raise HTTPException(400, "rows 각 항목은 객체여야 합니다")
+        clean_row: dict[str, str] = {}
+        for k, v in row.items():
+            if not isinstance(k, str) or len(k) > _MAX_STR_LEN:
+                raise HTTPException(400, "row 키 형식이 올바르지 않습니다")
+            if v is not None and not isinstance(v, (str, int, float, bool)):
+                raise HTTPException(400, "row 값 형식이 올바르지 않습니다")
+            text = "" if v is None else str(v)
+            if len(text) > _MAX_CELL_LEN:
+                raise HTTPException(400, f"row 값은 {_MAX_CELL_LEN}자 이하여야 합니다")
+            if k in col_set:
+                clean_row[k] = text
+        cleaned.append(clean_row)
+    return cleaned
+
+
+def _parse_note_alerts(raw_alerts: Any) -> list[Alert]:
+    if not isinstance(raw_alerts, list) or len(raw_alerts) > _MAX_ITEMS:
+        raise HTTPException(400, f"alerts는 최대 {_MAX_ITEMS}개 이하 목록이어야 합니다")
+    alerts: list[Alert] = []
+    for item in raw_alerts:
+        if not isinstance(item, dict) or len(item) > _MAX_ITEMS:
+            raise HTTPException(400, "alerts 각 항목은 객체여야 합니다")
+        msg = item.get("msg")
+        if not isinstance(msg, str) or len(msg) > _MAX_STR_LEN * 2:
+            raise HTTPException(400, "alert.msg 형식이 올바르지 않습니다")
+        evidence_raw = item.get("evidence", [])
+        if (
+            not isinstance(evidence_raw, list)
+            or len(evidence_raw) > _MAX_ITEMS
+            or not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in evidence_raw)
+        ):
+            raise HTTPException(400, "alert.evidence 형식이 올바르지 않습니다")
+        str_fields: dict[str, str] = {}
+        for key, max_len in (
+            ("rule_id", _MAX_STR_LEN),
+            ("track_value", _MAX_STR_LEN),
+            ("level", _MAX_STR_LEN),
+            ("category", _MAX_STR_LEN),
+            ("confidence", _MAX_STR_LEN),
+            ("confidence_reason", _MAX_STR_LEN * 2),
+        ):
+            val = item.get(key, "")
+            if val is None:
+                val = ""
+            if not isinstance(val, str) or len(val) > max_len:
+                raise HTTPException(400, f"alert.{key} 형식이 올바르지 않습니다")
+            str_fields[key] = val
+        alerts.append(
+            Alert(
+                rule_id=str_fields["rule_id"],
+                track_value=str_fields["track_value"],
+                level=str_fields["level"],
+                category=str_fields["category"],
+                msg=msg,
+                evidence=tuple(evidence_raw),
+                confidence=str_fields["confidence"],
+                confidence_reason=str_fields["confidence_reason"],
+            )
+        )
+    return alerts
+
+
 @app.post("/api/export/csv")
 def export_csv(body: dict):
-    data = _analyze_scenario(body.get("scenario_id", "ssh_repeated_fail"))
     source = body.get("source", "log")
     if source not in ("log", "packet", "conversation"):
         raise HTTPException(400, "source는 log, packet, conversation 중 하나여야 합니다")
-    if source == "conversation":
-        items, default_cols, kind = build_conversations(data["_packets"]), list(CONVERSATION_COLUMNS), None
-    elif source == "packet":
-        items, default_cols, kind = data["_packets"], list(PACKET_COLUMNS), "pcap"
-    else:
-        items, default_cols, kind = data["_logs"], list(LOG_COLUMNS), "sshd"
-    columns = _str_list(body["columns"], "columns", allow_empty=False) if "columns" in body else default_cols
+    default_cols = (
+        list(CONVERSATION_COLUMNS)
+        if source == "conversation"
+        else list(PACKET_COLUMNS)
+        if source == "packet"
+        else list(LOG_COLUMNS)
+    )
+    columns = (
+        _str_list(body["columns"], "columns", allow_empty=False, max_items=_MAX_EXPORT_COLUMNS)
+        if "columns" in body
+        else default_cols
+    )
     choice = ColumnChoice(source, tuple(columns))
-    rows = table_rows(items, choice, data["_settings"], kind_group=kind)
-    return Response(to_csv(rows, choice), media_type="text/csv; charset=utf-8")
+    if "rows" in body and body["rows"] is not None:
+        rows = _parse_export_rows(body["rows"], columns)
+    else:
+        data = _analyze_scenario(body.get("scenario_id", "ssh_repeated_fail"))
+        if source == "conversation":
+            items, kind = build_conversations(data["_packets"]), None
+        elif source == "packet":
+            items, kind = data["_packets"], "pcap"
+        else:
+            items, kind = data["_logs"], "sshd"
+        rows = table_rows(items, choice, data["_settings"], kind_group=kind)
+    return Response(
+        to_csv(rows, choice),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="elpa-export.csv"'},
+    )
 
 
 @app.post("/api/export/note")
 def export_note(body: dict):
-    data = _analyze_scenario(body.get("scenario_id", "ssh_repeated_fail"))
-    alerts = data["_alerts"]
+    scenario_id = body.get("scenario_id")
+    if scenario_id is not None:
+        data = _analyze_scenario(scenario_id)
+        file_names = [name for name in (data["log_name"], data["packet_name"]) if name]
+        alerts = data["_alerts"]
+    else:
+        file_names = _str_list(body.get("file_names", []), "file_names")
+        alerts = _parse_note_alerts(body.get("alerts", []))
     note = StudyNote(
-        file_names=[name for name in (data["log_name"], data["packet_name"]) if name],
+        file_names=file_names,
         alerts=alerts,
         filters=_str_list(body.get("filters", []), "filters"),
         terms=_str_list(body.get("terms", []), "terms"),
         created_at=datetime.now().astimezone(),
     )
-    return Response(render_note(note), media_type="text/markdown; charset=utf-8")
+    return Response(
+        render_note(note),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="elpa-study-note.md"'},
+    )
