@@ -149,6 +149,7 @@ export function MainView({
   onEvidenceNext,
   highlightedRecordId = null,
   scrollRequestKey = 0,
+  glossary = {},
 }: MainViewProps) {
   const [selectedBucketIndex, setSelectedBucketIndex] = useState<number | null>(null);
 
@@ -331,6 +332,7 @@ export function MainView({
         onSelectRecord={onSelectRecord}
         highlightedRecordId={highlightedRecordId}
         scrollRequestKey={scrollRequestKey}
+        glossary={glossary}
       />
     </section>
   );

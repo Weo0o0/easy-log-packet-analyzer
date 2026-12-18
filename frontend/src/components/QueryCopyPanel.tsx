@@ -5,7 +5,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import type { QueryTranslateResponse } from "../api/pr3Client";
+import type { QueryTranslateResponse } from "../types/api";
 
 export interface QueryCopyPanelProps {
   query: QueryTranslateResponse | null;

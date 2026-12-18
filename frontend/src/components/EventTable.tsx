@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import type { EventTableProps, RecordItem } from "../types/api";
+import { GlossaryTooltip } from "./GlossaryTooltip";
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
@@ -130,6 +131,7 @@ export function EventTable({
   onSelectRecord,
   highlightedRecordId = null,
   scrollRequestKey = 0,
+  glossary = {},
 }: EventTableProps) {
   const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
 
@@ -158,12 +160,37 @@ export function EventTable({
         <table className="event-table conversation-table" style={tableStyle}>
           <thead>
             <tr>
-              <th scope="col" style={{ ...thStyle, width: "110px" }}>프로토콜</th>
-              <th scope="col" style={{ ...thStyle, width: "26%" }}>출발지 A</th>
-              <th scope="col" style={{ ...thStyle, width: "26%" }}>목적지 B</th>
-              <th scope="col" style={{ ...thStyle, width: "110px" }}>상태</th>
-              <th scope="col" style={{ ...thStyle, width: "90px", textAlign: "right" }}>패킷 수</th>
-              <th scope="col" style={{ ...thStyle, width: "100px", textAlign: "right" }}>바이트</th>
+              <th scope="col" style={{ ...thStyle, width: "110px" }}>
+                <GlossaryTooltip text="프로토콜" glossary={glossary} />
+              </th>
+              <th scope="col" style={{ ...thStyle, width: "26%" }}>
+                <GlossaryTooltip
+                  text="출발지 A"
+                  term={glossary["출발지:포트"] ? "출발지:포트" : undefined}
+                  glossary={glossary}
+                />
+              </th>
+              <th scope="col" style={{ ...thStyle, width: "26%" }}>
+                <GlossaryTooltip
+                  text="목적지 B"
+                  term={glossary["목적지:포트"] ? "목적지:포트" : undefined}
+                  glossary={glossary}
+                />
+              </th>
+              <th scope="col" style={{ ...thStyle, width: "110px" }}>
+                <GlossaryTooltip text="상태" glossary={glossary} />
+              </th>
+              <th scope="col" style={{ ...thStyle, width: "90px", textAlign: "right" }}>
+                <GlossaryTooltip text="패킷 수" glossary={glossary} align="right" />
+              </th>
+              <th scope="col" style={{ ...thStyle, width: "100px", textAlign: "right" }}>
+                <GlossaryTooltip
+                  text="바이트"
+                  term={glossary["바이트 합계"] ? "바이트 합계" : undefined}
+                  glossary={glossary}
+                  align="right"
+                />
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -179,9 +206,18 @@ export function EventTable({
             ) : (
               conversations.map((conv) => (
                 <tr key={conv.uid} className="conversation-row">
-                  <td style={tdStyle} title={conv.service || conv.protocol}>
-                    {conv.protocol}
-                    {conv.service && conv.service !== conv.protocol ? ` (${conv.service})` : ""}
+                  <td
+                    style={{ ...tdStyle, overflow: "visible" }}
+                    title={conv.service || conv.protocol}
+                  >
+                    <GlossaryTooltip text={conv.protocol} glossary={glossary} mono />
+                    {conv.service && conv.service !== conv.protocol ? (
+                      <>
+                        {" ("}
+                        <GlossaryTooltip text={conv.service} glossary={glossary} mono />
+                        {")"}
+                      </>
+                    ) : null}
                   </td>
                   <td
                     className="monospace"
@@ -197,13 +233,17 @@ export function EventTable({
                   >
                     {conv.b}
                   </td>
-                  <td style={tdStyle}>
+                  <td style={{ ...tdStyle, overflow: "visible" }}>
                     <span style={badgeStyle}>
                       <span
                         aria-hidden="true"
                         style={{ ...dotStyle, backgroundColor: conversationStateColor(conv.state) }}
                       />
-                      <span>{conv.state || "-"}</span>
+                      {conv.state ? (
+                        <GlossaryTooltip text={conv.state} glossary={glossary} mono />
+                      ) : (
+                        <span>-</span>
+                      )}
                     </span>
                   </td>
                   <td
@@ -232,10 +272,22 @@ export function EventTable({
       <table className="event-table" style={tableStyle}>
         <thead>
           <tr>
-            <th scope="col" style={{ ...thStyle, width: "92px" }}>시각</th>
-            <th scope="col" style={{ ...thStyle, width: "118px" }}>출처</th>
-            <th scope="col" style={{ ...thStyle, width: "120px" }}>종류</th>
-            <th scope="col" style={{ ...thStyle, width: "26%" }}>핵심 요약</th>
+            <th scope="col" style={{ ...thStyle, width: "92px" }}>
+              <GlossaryTooltip
+                text="시각"
+                term={glossary["시간"] ? "시간" : undefined}
+                glossary={glossary}
+              />
+            </th>
+            <th scope="col" style={{ ...thStyle, width: "118px" }}>
+              <GlossaryTooltip text="출처" glossary={glossary} />
+            </th>
+            <th scope="col" style={{ ...thStyle, width: "120px" }}>
+              <GlossaryTooltip text="종류" glossary={glossary} />
+            </th>
+            <th scope="col" style={{ ...thStyle, width: "26%" }}>
+              <GlossaryTooltip text="핵심 요약" glossary={glossary} />
+            </th>
             <th scope="col" style={thStyle}>원문 미리보기</th>
           </tr>
         </thead>
@@ -331,8 +383,12 @@ export function EventTable({
                       )}
                     </span>
                   </td>
-                  <td style={tdStyle} title={ev.record.kind}>
-                    {ev.record.kind || "-"}
+                  <td style={{ ...tdStyle, overflow: "visible" }} title={ev.record.kind}>
+                    {ev.record.kind ? (
+                      <GlossaryTooltip text={ev.record.kind} glossary={glossary} />
+                    ) : (
+                      "-"
+                    )}
                   </td>
                   <td
                     className={summary.mono ? "monospace" : undefined}

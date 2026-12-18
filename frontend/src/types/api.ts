@@ -137,6 +137,42 @@ export interface EvidenceResponse {
   steps: EvidenceStep[];
 }
 
+export interface GlossaryEntry {
+  뜻: string;
+  분류: string;
+  비유: string;
+}
+
+export type GlossaryMap = Record<string, GlossaryEntry>;
+
+export interface QueryFilterCondition {
+  field: string;
+  op?: string;
+  value: string;
+}
+
+export type QueryFilterCond = QueryFilterCondition;
+
+export type QueryTranslateRecord = Pick<
+  RecordItem,
+  "line_number" | "kind" | "fields" | "raw"
+>;
+
+export interface QueryTranslateRequest {
+  filters?: QueryFilterCondition[];
+  filename?: string | null;
+  selected_alert?: AlertItem | null;
+  selected_record?: RecordItem | QueryTranslateRecord | null;
+}
+
+export interface QueryTranslateResponse {
+  wireshark: string | null;
+  tshark: string | null;
+  awk: string | null;
+  suricata: string | null;
+  reason: string | null;
+}
+
 export interface UnifiedEvent {
   record: RecordItem;
   when: string | null;
@@ -163,6 +199,7 @@ export interface MainViewProps {
   onEvidenceNext?: () => void;
   highlightedRecordId?: string | null;
   scrollRequestKey?: number;
+  glossary?: GlossaryMap;
 }
 
 export interface TimelineBarProps {
@@ -179,6 +216,7 @@ export interface EventTableProps {
   onSelectRecord: (record: RecordItem) => void;
   highlightedRecordId?: string | null;
   scrollRequestKey?: number;
+  glossary?: GlossaryMap;
 }
 
 export interface InspectorProps {
@@ -194,4 +232,7 @@ export interface InspectorProps {
   onPivotWindow?: (event: UnifiedEvent) => void;
   onPivotFollowup?: (record: RecordItem) => void;
   pivotFeedback?: string | null;
+  glossary?: GlossaryMap;
+  filters?: QueryFilterCond[];
+  filename?: string | null;
 }

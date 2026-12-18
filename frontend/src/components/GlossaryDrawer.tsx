@@ -306,6 +306,9 @@ export function GlossaryDrawer({
   // Global Cmd+K / Ctrl+K toggle and Escape close handling.
   useEffect(() => {
     const handleGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented) {
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         if (isOpen) {
           event.preventDefault();

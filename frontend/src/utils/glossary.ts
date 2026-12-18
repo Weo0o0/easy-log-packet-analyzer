@@ -1,4 +1,4 @@
-import type { GlossaryEntry, GlossaryMap } from "../api/pr3Client";
+import type { GlossaryEntry, GlossaryMap } from "../types/api";
 
 export type { GlossaryEntry, GlossaryMap };
 
@@ -51,6 +51,39 @@ function findBoundaryMatchIndex(
   }
 
   return -1;
+}
+
+/**
+ * Exact case-insensitive glossary key lookup (no boundary substring matching).
+ */
+export function lookupExactGlossaryTerm(
+  token: string,
+  glossary: GlossaryMap,
+): GlossaryMatch | null {
+  if (!token || !glossary) {
+    return null;
+  }
+
+  const trimmed = token.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(glossary, trimmed)) {
+    const exactEntry = glossary[trimmed];
+    if (exactEntry) {
+      return { term: trimmed, entry: exactEntry };
+    }
+  }
+
+  const lowerToken = trimmed.toLowerCase();
+  for (const key of Object.keys(glossary)) {
+    if (key.length > 0 && key.toLowerCase() === lowerToken) {
+      return { term: key, entry: glossary[key] };
+    }
+  }
+
+  return null;
 }
 
 /**

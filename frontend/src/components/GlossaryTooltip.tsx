@@ -15,6 +15,7 @@ export interface GlossaryTooltipProps {
   term?: string;
   glossary: GlossaryMap;
   mono?: boolean;
+  align?: "left" | "right";
   className?: string;
 }
 
@@ -132,6 +133,7 @@ export function GlossaryTooltip({
   term,
   glossary,
   mono = false,
+  align = "left",
   className,
 }: GlossaryTooltipProps) {
   const [pinned, setPinned] = useState(false);
@@ -242,7 +244,11 @@ export function GlossaryTooltip({
           id={popoverId}
           role="tooltip"
           className="glossary-tooltip__popover"
-          style={popoverStyle}
+          style={
+            align === "right"
+              ? { ...popoverStyle, left: "auto", right: 0 }
+              : popoverStyle
+          }
           onClick={(event) => event.stopPropagation()}
         >
           <span style={popoverHeaderStyle}>

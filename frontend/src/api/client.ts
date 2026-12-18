@@ -2,6 +2,9 @@ import type {
   AnalyzeResponse,
   DissectResponse,
   EvidenceResponse,
+  GlossaryMap,
+  QueryTranslateRequest,
+  QueryTranslateResponse,
   ScenarioItem,
   TimeSettings,
 } from "../types/api";
@@ -96,6 +99,41 @@ export function dissectRecord(
   return requestJson<DissectResponse>("/api/records/dissect", {
     method: "POST",
     body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+export function fetchGlossary(signal?: AbortSignal): Promise<GlossaryMap> {
+  return requestJson<GlossaryMap>("/api/glossary", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function translateQuery(
+  payload: QueryTranslateRequest,
+  signal?: AbortSignal,
+): Promise<QueryTranslateResponse> {
+  // Backend _parse_record rejects extra RecordItem keys (record_id, source).
+  const selectedRecord = payload.selected_record
+    ? {
+        line_number: payload.selected_record.line_number,
+        kind: payload.selected_record.kind,
+        fields: payload.selected_record.fields,
+        raw: payload.selected_record.raw,
+      }
+    : null;
+
+  const body = {
+    filters: payload.filters ?? [],
+    filename: payload.filename ?? null,
+    selected_alert: payload.selected_alert ?? null,
+    selected_record: selectedRecord,
+  };
+
+  return requestJson<QueryTranslateResponse>("/api/query/translate", {
+    method: "POST",
+    body: JSON.stringify(body),
     signal,
   });
 }

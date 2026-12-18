@@ -3,9 +3,11 @@ import {
   analyzeScenario,
   dissectRecord,
   fetchAlertEvidence,
+  fetchGlossary,
   fetchScenarios,
   type DissectRequest,
 } from "./api/client";
+import GlossaryDrawer from "./components/GlossaryDrawer";
 import Inspector from "./components/Inspector";
 import LeftRail from "./components/LeftRail";
 import MainView from "./components/MainView";
@@ -15,6 +17,8 @@ import type {
   AnalyzeResponse,
   DissectResponse,
   EvidenceStep,
+  GlossaryMap,
+  QueryFilterCond,
   RecordItem,
   ScenarioItem,
   SegmentKind,
@@ -260,6 +264,34 @@ function isIpChip(chip: string): boolean {
   return /^(srcip|src|ip):/i.test(chip);
 }
 
+function buildQueryFilters(
+  activeChips: string[],
+  selectedRecord: RecordItem | null,
+): QueryFilterCond[] {
+  const result: QueryFilterCond[] = [];
+  for (const chip of activeChips) {
+    const trimmed = chip.trim();
+    if (!trimmed || trimmed.startsWith("±")) continue;
+    const sep = trimmed.search(/[:=]/);
+    if (sep <= 0) continue;
+    const rawField = trimmed.slice(0, sep).trim().toLowerCase();
+    const value = trimmed.slice(sep + 1).trim();
+    if (!rawField || !value) continue;
+    let field = rawField;
+    if (rawField === "ip") {
+      field = selectedRecord?.source === "log" ? "srcip" : "src";
+    } else if (
+      rawField === "sport" ||
+      rawField === "dport" ||
+      rawField === "srcport"
+    ) {
+      field = "port";
+    }
+    result.push({ field, op: "==", value });
+  }
+  return result;
+}
+
 export function App({ onOpenGlossary }: AppProps = {}) {
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
   const [currentScenarioId, setCurrentScenarioId] =
@@ -293,6 +325,11 @@ export function App({ onOpenGlossary }: AppProps = {}) {
   );
   const [scrollRequestKey, setScrollRequestKey] = useState<number>(0);
   const [pivotFeedback, setPivotFeedback] = useState<string | null>(null);
+
+  const [glossary, setGlossary] = useState<GlossaryMap>({});
+  const [glossaryLoading, setGlossaryLoading] = useState<boolean>(true);
+  const [glossaryError, setGlossaryError] = useState<string | null>(null);
+  const [glossaryOpen, setGlossaryOpen] = useState<boolean>(false);
 
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const dissectAbortRef = useRef<AbortController | null>(null);
@@ -500,6 +537,59 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       evidenceAbortRef.current?.abort();
     };
   }, [loadScenario]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setGlossaryLoading(true);
+    setGlossaryError(null);
+
+    fetchGlossary(controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setGlossary(data);
+        }
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortError(error)) return;
+        setGlossaryError(
+          error instanceof Error
+            ? error.message
+            : "용어 사전을 불러오지 못했습니다.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setGlossaryLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setGlossaryOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  const handleOpenGlossary = useCallback(() => {
+    setGlossaryOpen(true);
+    onOpenGlossary?.();
+  }, [onOpenGlossary]);
+
+  const handleCloseGlossary = useCallback(() => {
+    setGlossaryOpen(false);
+  }, []);
 
   const handleSelectRecord = useCallback(
     (record: RecordItem) => {
@@ -825,6 +915,19 @@ export function App({ onOpenGlossary }: AppProps = {}) {
     ],
   );
 
+  const queryFilters = useMemo(
+    () => buildQueryFilters(activeChips, selectedRecord),
+    [activeChips, selectedRecord],
+  );
+
+  const queryFilename = useMemo(() => {
+    if (!analysis) return null;
+    if (selectedRecord?.source === "log" && selectedRecord.kind === "access.log") {
+      return analysis.log_name ?? analysis.packet_name ?? null;
+    }
+    return analysis.packet_name ?? analysis.log_name ?? null;
+  }, [analysis, selectedRecord]);
+
   return (
     <div className="app-shell">
       <TopBar
@@ -836,7 +939,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
         onApplyTimeSettings={handleApplyTimeSettings}
         tutorEnabled={tutorEnabled}
         onToggleTutor={() => setTutorEnabled((prev) => !prev)}
-        onOpenGlossary={onOpenGlossary}
+        onOpenGlossary={handleOpenGlossary}
       />
 
       {bannerVisible && (
@@ -906,6 +1009,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
               onEvidenceNext={handleEvidenceNext}
               highlightedRecordId={highlightedRecordId}
               scrollRequestKey={scrollRequestKey}
+              glossary={glossary}
             />
           )}
         </main>
@@ -923,8 +1027,19 @@ export function App({ onOpenGlossary }: AppProps = {}) {
           onPivotWindow={handlePivotWindow}
           onPivotFollowup={handlePivotFollowup}
           pivotFeedback={pivotFeedback}
+          glossary={glossary}
+          filters={queryFilters}
+          filename={queryFilename}
         />
       </div>
+
+      <GlossaryDrawer
+        isOpen={glossaryOpen}
+        onClose={handleCloseGlossary}
+        glossary={glossary}
+        loading={glossaryLoading}
+        error={glossaryError}
+      />
     </div>
   );
 }

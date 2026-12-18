@@ -758,3 +758,18 @@
   font-size: 11px;
   color: var(--text-muted);
 }
+
+/* PR 3: GlossaryTooltip, GlossaryDrawer & QueryCopyPanel focus/hover states */
+.glossary-tooltip__trigger:hover,
+.glossary-drawer__close:hover,
+.query-copy-panel__copy-btn:hover {
+  border-color: var(--accent);
+}
+
+.glossary-tooltip__trigger:focus-visible,
+.glossary-drawer__close:focus-visible,
+.glossary-drawer__search:focus-visible,
+.query-copy-panel__copy-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

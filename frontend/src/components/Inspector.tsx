@@ -1,5 +1,9 @@
-import type { CSSProperties } from "react";
-import type { InspectorProps } from "../types/api";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { translateQuery } from "../api/client";
+import type { InspectorProps, QueryTranslateResponse } from "../types/api";
+import { lookupExactGlossaryTerm } from "../utils/glossary";
+import { GlossaryTooltip } from "./GlossaryTooltip";
+import { QueryCopyPanel } from "./QueryCopyPanel";
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
@@ -97,7 +101,72 @@ export function Inspector({
   onPivotWindow,
   onPivotFollowup,
   pivotFeedback = null,
+  glossary = {},
+  filters = [],
+  filename = null,
 }: InspectorProps) {
+  const [translatedQuery, setTranslatedQuery] =
+    useState<QueryTranslateResponse | null>(null);
+  const [queryLoading, setQueryLoading] = useState<boolean>(false);
+  const [queryError, setQueryError] = useState<string | null>(null);
+
+  const filtersKey = useMemo(() => JSON.stringify(filters), [filters]);
+  const hasQueryInput =
+    filters.length > 0 || selectedRecord !== null || selectedAlert !== null;
+
+  useEffect(() => {
+    if (!hasQueryInput) {
+      setTranslatedQuery(null);
+      setQueryLoading(false);
+      setQueryError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setQueryLoading(true);
+    setQueryError(null);
+
+    translateQuery(
+      {
+        filters,
+        filename,
+        selected_alert: selectedAlert,
+        selected_record: selectedRecord,
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setTranslatedQuery(res);
+        }
+      })
+      .catch((err) => {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        setTranslatedQuery(null);
+        setQueryError(
+          err instanceof Error
+            ? err.message
+            : "번역 쿼리를 불러오지 못했습니다.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setQueryLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+    // filtersKey captures structural equality of filters array.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtersKey, filename, selectedAlert, selectedRecord, hasQueryInput]);
+
   const isLog = selectedRecord?.source === "log";
   const pivotIp =
     selectedRecord?.fields.srcip ?? selectedRecord?.fields.src ?? null;
@@ -164,7 +233,11 @@ export function Inspector({
                 </h3>
                 {selectedRecord.kind && (
                   <span style={{ fontSize: "11px", color: "#9ca3af" }}>
-                    {selectedRecord.kind}
+                    <GlossaryTooltip
+                      text={selectedRecord.kind}
+                      glossary={glossary}
+                      align="right"
+                    />
                   </span>
                 )}
               </div>
@@ -286,67 +359,94 @@ export function Inspector({
                   gap: "8px",
                 }}
               >
-                {dissect.pieces.map((piece) => (
-                  <li
-                    key={`${piece.number}-${piece.label}`}
-                    style={{
-                      padding: "8px 10px",
-                      backgroundColor: "#1c2129",
-                      border: "1px solid #2a303a",
-                      borderRadius: "6px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "5px",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span
+                {dissect.pieces.map((piece) => {
+                  const exactLabelMatch = lookupExactGlossaryTerm(
+                    piece.label,
+                    glossary,
+                  );
+                  const exactTextMatch = lookupExactGlossaryTerm(
+                    piece.text,
+                    glossary,
+                  );
+                  return (
+                    <li
+                      key={`${piece.number}-${piece.label}`}
+                      style={{
+                        padding: "8px 10px",
+                        backgroundColor: "#1c2129",
+                        border: "1px solid #2a303a",
+                        borderRadius: "6px",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "5px",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <span
+                          className="monospace"
+                          style={{
+                            fontFamily: MONO_FONT,
+                            fontSize: "11px",
+                            padding: "1px 5px",
+                            borderRadius: "4px",
+                            backgroundColor: "#0f1115",
+                            border: "1px solid #3b82f6",
+                            color: "#e5e7eb",
+                          }}
+                        >
+                          {piece.number}
+                        </span>
+                        <span style={{ fontSize: "12px", fontWeight: 600, color: "#e5e7eb" }}>
+                          {exactLabelMatch ? (
+                            <GlossaryTooltip
+                              text={piece.label}
+                              term={exactLabelMatch.term}
+                              glossary={glossary}
+                            />
+                          ) : (
+                            piece.label
+                          )}
+                        </span>
+                      </div>
+
+                      <code
                         className="monospace"
                         style={{
                           fontFamily: MONO_FONT,
-                          fontSize: "11px",
-                          padding: "1px 5px",
+                          fontSize: "12px",
+                          padding: "4px 6px",
                           borderRadius: "4px",
                           backgroundColor: "#0f1115",
-                          border: "1px solid #3b82f6",
+                          border: "1px solid #2a303a",
                           color: "#e5e7eb",
+                          wordBreak: "break-all",
                         }}
                       >
-                        {piece.number}
-                      </span>
-                      <span style={{ fontSize: "12px", fontWeight: 600, color: "#e5e7eb" }}>
-                        {piece.label}
-                      </span>
-                    </div>
+                        {exactTextMatch ? (
+                          <GlossaryTooltip
+                            text={piece.text}
+                            term={exactTextMatch.term}
+                            glossary={glossary}
+                            mono
+                          />
+                        ) : (
+                          piece.text
+                        )}
+                      </code>
 
-                    <code
-                      className="monospace"
-                      style={{
-                        fontFamily: MONO_FONT,
-                        fontSize: "12px",
-                        padding: "4px 6px",
-                        borderRadius: "4px",
-                        backgroundColor: "#0f1115",
-                        border: "1px solid #2a303a",
-                        color: "#e5e7eb",
-                        wordBreak: "break-all",
-                      }}
-                    >
-                      {piece.text}
-                    </code>
-
-                    <p
-                      style={{
-                        margin: 0,
-                        fontSize: "12px",
-                        lineHeight: 1.45,
-                        color: "#9ca3af",
-                      }}
-                    >
-                      {piece.explanation}
-                    </p>
-                  </li>
-                ))}
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: "12px",
+                          lineHeight: 1.45,
+                          color: "#9ca3af",
+                        }}
+                      >
+                        {piece.explanation}
+                      </p>
+                    </li>
+                  );
+                })}
               </ol>
             ) : dissect ? (
               <div style={{ ...statusBoxStyle, color: "#9ca3af" }}>
@@ -359,6 +459,14 @@ export function Inspector({
             )}
           </section>
         </>
+      )}
+
+      {hasQueryInput && (
+        <QueryCopyPanel
+          query={translatedQuery}
+          loading={queryLoading}
+          error={queryError}
+        />
       )}
     </aside>
   );
