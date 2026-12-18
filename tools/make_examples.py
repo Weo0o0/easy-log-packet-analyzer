@@ -22,6 +22,74 @@ Jan 15 09:20:01 srv1 sshd[1010]: Received disconnect from 192.0.2.10 port 52001:
 """
 
 
+def _ethernet(src_mac: bytes, dst_mac: bytes, eth_type: int, data: bytes) -> bytes:
+    eth = dpkt.ethernet.Ethernet(src=src_mac, dst=dst_mac, type=eth_type, data=data)
+    return bytes(eth)
+
+
+def _tcp_pkt(src_ip: str, dst_ip: str, sport: int, dport: int, payload: bytes, src_mac: bytes, dst_mac: bytes) -> bytes:
+    tcp = dpkt.tcp.TCP(sport=sport, dport=dport, data=payload, flags=dpkt.tcp.TH_SYN)
+    tcp.sum2 = 0
+    ip = dpkt.ip.IP(
+        src=socket.inet_aton(src_ip),
+        dst=socket.inet_aton(dst_ip),
+        p=dpkt.ip.IP_PROTO_TCP,
+        ttl=64,
+        data=tcp,
+    )
+    ip.len = len(ip)
+    eth = dpkt.ethernet.Ethernet(src=src_mac, dst=dst_mac, type=dpkt.ethernet.ETH_TYPE_IP, data=ip)
+    return bytes(eth)
+
+
+def make_ssh_pcap(path: Path) -> None:
+    client_ip, client_mac = "203.0.113.50", b"\x02\x00\x00\x00\x00\x01"
+    server_ip, server_mac = "192.0.2.22", b"\x02\x00\x00\x00\x00\x02"
+
+    pkts = []
+
+    # 8 failed SSH attempts from auth.log (ports 51001-51008, every 2 seconds KST)
+    base_ts = 1768435201  # 2026-01-15 09:00:01 KST = 2026-01-15 00:00:01 UTC
+    for i in range(8):
+        sport = 51001 + i
+        payload = f"Failed password for invalid user user{i+1} from {client_ip} port {sport} ssh2".encode()
+        ts = base_ts + i * 2  # 2-second intervals in KST/epoch
+        pkts.append((ts, _tcp_pkt(client_ip, server_ip, sport, 22, payload, client_mac, server_mac)))
+
+    # Additional SSH packets to total 22 (ports 51009-51014)
+    for i in range(8, 14):
+        sport = 51009 + (i - 8)
+        payload = f"SSH attempt from {client_ip} port {sport}".encode()
+        ts = 1768435217 + (i - 8) * 2
+        pkts.append((ts, _tcp_pkt(client_ip, server_ip, sport, 22, payload, client_mac, server_mac)))
+
+    # More packets to reach 22 total (ports 51015-51020, that's 6 more = 14+6=20)
+    for i in range(14, 20):
+        sport = 51015 + (i - 14)
+        payload = f"SSH connection attempt port {sport}".encode()
+        ts = 1768435225 + (i - 14) * 2
+        pkts.append((ts, _tcp_pkt(client_ip, server_ip, sport, 22, payload, client_mac, server_mac)))
+
+    # Final 2 packets to reach 22 (ports 51021, 51022)
+    for i in range(20, 22):
+        sport = 51021 + (i - 20)
+        payload = f"SSH probe port {sport}".encode()
+        ts = 1768435231 + (i - 20) * 2
+        pkts.append((ts, _tcp_pkt(client_ip, server_ip, sport, 22, payload, client_mac, server_mac)))
+
+    # Successful handshake from 192.0.2.10 at 09:05:01 KST
+    handshake_ts = 1768435501  # 2026-01-15 09:05:01 KST = 2026-01-15 00:05:01 UTC
+    handshake_payload = b""
+    pkts.append((handshake_ts, _tcp_pkt("192.0.2.10", server_ip, 52001, 22, handshake_payload, b"\x02\x00\x00\x00\x00\x03", server_mac)))
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as f:
+        writer = dpkt.pcap.Writer(f)
+        for ts, buf in pkts:
+            writer.writepkt(buf, ts=ts)
+        writer.close()
+
+
 def _ethernet(
     src_ip: str,
     dst_ip: str,
@@ -128,6 +196,7 @@ def main() -> None:
 
     out = Path(args.output)
     make_ssh(out / "ssh_repeated_fail" / "auth.log")
+    make_ssh_pcap(out / "ssh_repeated_fail" / "ssh_repeated_fail.pcap")
     make_dns_query_answer(out / "dns_query_answer" / "dns_query_answer.pcap")
     make_udp_one_side(out / "udp_one_side" / "udp_one_side.pcap")
 

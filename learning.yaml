@@ -5,8 +5,8 @@ scenarios:
     example_only: false
     stages:
       - {kind: cause, title: 원인, text: 같은 출발지에서 비밀번호 로그인이 여러 번 실패합니다.}
-      - {kind: evidence, title: 생기는 로그, text: 같은 출발지 IP의 Failed password 줄이 이어집니다. 이 샘플에서 183.62.140.253은 286줄입니다., lines: ["Failed password for … from 183.62.140.253"]}
-      - {kind: result, title: 결과, text: 7단계 경고 카드가 뜰 수 있습니다. 같은 IP의 성공 기록이 있는지 확인합니다.}
+      - {kind: evidence, title: 생기는 로그, text: "같은 출발지 IP의 Failed password 줄이 이어집니다. 번들 예시(auth.log 총 12줄)에서는 203.0.113.50 실패가 8줄이고, 공개 샘플(OpenSSH_2k.log)에서는 183.62.140.253 실패가 286줄입니다.", lines: ["Failed password for … from 203.0.113.50"]}
+      - {kind: result, title: 결과, text: 1건의 경고가 발생합니다. 같은 IP의 성공 기록이 있는지 확인합니다., lines: ["Accepted password for alice from 192.0.2.10"]}
   - id: dns_query_answer
     title: DNS 질문과 대답
     sample: dns.cap
