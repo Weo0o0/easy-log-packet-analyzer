@@ -1,3 +1,4 @@
+# Lucian UX/UI Prompt #425 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#425
 from __future__ import annotations
 
 from dataclasses import replace
@@ -51,8 +52,107 @@ from elpa.learning import load_learning
 from elpa.notes import StudyNote, render_note
 
 HELP_PATH = Path(__file__).resolve().with_name("help.yaml")
+EXAMPLES_DIR = Path(__file__).resolve().parent / "examples"
+DEMO_SCENARIO_ID = "ssh_dns"
+DEMO_LOG_PATH = EXAMPLES_DIR / "ssh_repeated_fail" / "auth.log"
+DEMO_PACKET_PATH = EXAMPLES_DIR / "dns_query_answer" / "dns_query_answer.pcap"
 SEOUL = ZoneInfo("Asia/Seoul")
 _SSHD_PREFIX = re.compile(r"^([A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})")
+_YEAR_PATTERNS = (
+    re.compile(r"\b((?:19|20)\d{2})[-/](?:0?[1-9]|1[0-2])[-/](?:0?[1-9]|[12]\d|3[01])\b"),
+    re.compile(r"\b(?:0?[1-9]|[12]\d|3[01])/[A-Z][a-z]{2}/((?:19|20)\d{2})\b"),
+    re.compile(r"\b[A-Z][a-z]{2}\s+\d{1,2}\s+((?:19|20)\d{2})\b"),
+)
+
+
+def _infer_sshd_year(upload=None, file_path: Path | None = None) -> int:
+    sample = ""
+    if upload is not None and Path(upload.name).suffix.lower() != ".evtx":
+        sample = upload.getvalue()[:65536].decode("utf-8", errors="ignore")
+    elif file_path is not None and file_path.is_file():
+        try:
+            with file_path.open("rb") as handle:
+                sample = handle.read(65536).decode("utf-8", errors="ignore")
+        except OSError:
+            sample = ""
+    for pattern in _YEAR_PATTERNS:
+        match = pattern.search(sample)
+        if match:
+            year = int(match.group(1))
+            if 1970 <= year <= 2100:
+                return year
+    if file_path is not None and file_path.is_file():
+        try:
+            year = datetime.fromtimestamp(file_path.stat().st_mtime, SEOUL).year
+            if 1970 <= year <= 2100:
+                return year
+        except OSError:
+            pass
+    return datetime.now(SEOUL).year
+
+
+def _render_demo_banner(demo_active: bool) -> None:
+    badge = "예시 체험 중 · SSH 로그인 실패 반복 + DNS 질문과 대답" if demo_active else "예시 시나리오 1클릭 체험"
+    heading = (
+        "대표 예시를 불러와 분석 중이에요"
+        if demo_active
+        else "파일이 없어도 버튼 한 번으로 바로 체험해 보세요"
+    )
+    desc = (
+        "아래 분석 탭에서 SSH 실패 경고와 DNS 패킷 대화를 바로 살펴볼 수 있어요. 왼쪽에서 직접 파일을 올리면 내 파일이 우선 분석돼요."
+        if demo_active
+        else "SSH 로그인 실패 반복(auth.log)과 DNS 질문과 대답(.pcap) 번들 예시를 한 번에 불러와 분석 결과를 보여 드려요."
+    )
+    st.markdown(
+        "<style>"
+        ".u425{--ux-surface:#262730;--ux-ink:#FAFAFA;--ux-accent:#38BDF8;"
+        "position:relative;width:100%;max-width:100%;margin:.25rem 0 .6rem}"
+        "@media (prefers-color-scheme:light){:root:not([data-theme='dark']) .u425{--ux-surface:#FFFFFF;--ux-ink:#16151B;--ux-accent:#6A57F2}}"
+        ".ux,.ux *,.ux *::before,.ux *::after{box-sizing:border-box}"
+        ".ux{font-family:'Pretendard Variable',Pretendard,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Segoe UI',sans-serif;"
+        "color:var(--ux-ink);letter-spacing:-.01em;word-break:keep-all;overflow-wrap:break-word}"
+        ".u425-cd{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:6px;"
+        "width:100%;max-width:100%;padding:16px 20px;border-radius:24px;"
+        "background:linear-gradient(135deg,#5B47E0 0%,#3D6FF0 55%,#1C9F8C 100%);"
+        "box-shadow:0 0 0 1px rgba(255,255,255,.08) inset,0 24px 50px -24px rgba(50,40,160,.7);overflow:hidden;text-align:left;color:#fff}"
+        ".u425-cd i.b{position:absolute;z-index:-2;border-radius:50%;filter:blur(28px);animation:u425-drift 12s ease-in-out infinite alternate}"
+        ".u425-cd i.b1{width:180px;height:180px;left:-50px;top:-70px;background:rgba(190,170,255,.65)}"
+        ".u425-cd i.b2{width:160px;height:160px;right:-50px;bottom:-80px;background:rgba(80,230,200,.5);animation-duration:15s;animation-delay:-6s}"
+        "@keyframes u425-drift{0%{transform:translate(0,0) scale(1)}50%{transform:translate(30px,18px) scale(1.1)}100%{transform:translate(-14px,26px) scale(.94)}}"
+        ".u425-gl{position:absolute;inset:0;z-index:-1;background:radial-gradient(150px circle at var(--mx,50%) var(--my,40%),rgba(255,255,255,.32),transparent 70%);opacity:0;transition:opacity .4s}"
+        ".u425-cd:hover .u425-gl{opacity:1}"
+        ".u425-cd::after{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.12),transparent 40%);pointer-events:none}"
+        ".u425-tag{display:inline-block;padding:2px 10px;border-radius:99px;background:rgba(255,255,255,.18);font-size:12px;font-weight:700}"
+        ".u425-cd h2{margin:0;font-size:19px;line-height:1.3;font-weight:850;letter-spacing:-.035em;text-shadow:0 1px 12px rgba(20,10,80,.25);color:#fff}"
+        ".u425-cd p{margin:0;font-size:13.5px;line-height:1.45;color:rgba(255,255,255,.92)}"
+        "@media (prefers-reduced-motion:reduce){.u425-cd i.b{animation:none!important}.u425-gl{transition-duration:.001ms!important}}"
+        "</style>"
+        f'<div class="ux u425"><section class="u425-cd">'
+        '<i class="b b1" aria-hidden="true"></i><i class="b b2" aria-hidden="true"></i><span class="u425-gl" aria-hidden="true"></span>'
+        f'<span class="u425-tag">{escape(badge)}</span>'
+        f"<h2>{escape(heading)}</h2>"
+        f"<p>{escape(desc)}</p>"
+        "</section></div>",
+        unsafe_allow_html=True,
+    )
+    if demo_active:
+        start_col, close_col, _ = st.columns([3, 1, 4])
+    else:
+        start_col, _ = st.columns([3, 5])
+        close_col = None
+    if start_col.button(
+        "대표 예시 1클릭 체험 (SSH 실패 로그 + DNS 패킷)",
+        key="demo_start_button",
+        type="primary",
+    ):
+        st.session_state["demo_scenario"] = DEMO_SCENARIO_ID
+        st.session_state["main_tabs"] = "분석"
+        _clear_upload_links()
+        st.rerun()
+    if close_col is not None and close_col.button("예시 닫기", key="demo_close_button"):
+        st.session_state["demo_scenario"] = None
+        _clear_upload_links()
+        st.rerun()
 
 
 def load_help() -> dict:
@@ -595,16 +695,55 @@ st.caption("지원: auth.log(sshd) · access.log · .evtx · .pcap/.pcapng · �
 
 with st.sidebar:
     st.subheader("파일 올리기")
+    st.warning("업로드 파일은 분석 직후 임시 삭제돼요 · 회사 실무 로그나 개인정보가 담긴 파일은 올리지 마세요")
     log_upload = st.file_uploader("로그 파일 올리기", key="log_upload")
     log_type = "sshd"
     if log_upload and Path(log_upload.name).suffix.lower() != ".evtx":
         log_type = st.selectbox("로그 형식", ["sshd", "access"], format_func=lambda value: "auth.log (sshd)" if value == "sshd" else "access.log", key="log_type")
     packet_upload = st.file_uploader("패킷 파일 올리기", key="packet_upload")
+    if (log_upload or packet_upload) and st.session_state.get("demo_scenario"):
+        st.session_state["demo_scenario"] = None
+        _clear_upload_links()
+    demo_active = bool(st.session_state.get("demo_scenario")) and not log_upload and not packet_upload
+    year_source = (
+        ("upload", _file_id(log_upload))
+        if log_upload
+        else (("demo", st.session_state.get("demo_scenario")) if demo_active else None)
+    )
+    if "sshd_year" not in st.session_state or st.session_state.get("sshd_year_source") != year_source:
+        st.session_state["sshd_year"] = _infer_sshd_year(
+            log_upload, DEMO_LOG_PATH if demo_active else None
+        )
+        st.session_state["sshd_year_source"] = year_source
     st.subheader("시간 연결")
-    log_tz = st.text_input("로그 시간대 (log_tz)", value="Asia/Seoul")
-    sshd_year = st.number_input("sshd 연도", min_value=1970, max_value=2100, value=None, step=1)
-    st.caption("연도는 직접 고른 값")
-    window_seconds = int(st.number_input("앞뒤 초 (window_seconds)", min_value=0, max_value=86400, value=5, step=1))
+    log_tz = st.text_input(
+        "로그에 적힌 시간대",
+        value="Asia/Seoul",
+        key="log_tz",
+        help="로그 파일에 적힌 시각의 기준 시간대예요. 예: Asia/Seoul, UTC",
+    )
+    sshd_year = st.number_input(
+        "auth.log 연도",
+        min_value=1970,
+        max_value=2100,
+        step=1,
+        key="sshd_year",
+        help="sshd(auth.log) 로그에는 연도가 빠져 있어 시간 연결과 경고 계산에 필요해요. 로그·파일 정보나 올해로 자동 설정되며 직접 바꿀 수 있어요.",
+    )
+    st.caption("연도는 자동 기본값이며 직접 바꿀 수 있어요")
+    window_seconds = int(
+        st.number_input(
+            "같은 사건으로 묶을 시간 범위(초)",
+            min_value=0,
+            max_value=86400,
+            value=5,
+            step=1,
+            key="window_seconds",
+            help="로그 한 줄이나 패킷 하나를 고르면 앞뒤로 이 초 안에 있는 다른 기록을 함께 강조해요.",
+        )
+    )
+
+_render_demo_banner(demo_active)
 
 for key, upload in (("log_file_id", log_upload), ("packet_file_id", packet_upload)):
     identity = _file_id(upload)
@@ -614,6 +753,8 @@ for key, upload in (("log_file_id", log_upload), ("packet_file_id", packet_uploa
 
 time_settings = TimeSettings(log_tz=log_tz or "Asia/Seoul", sshd_year=int(sshd_year) if sshd_year is not None else None, window_seconds=window_seconds)
 log_result = packet_result = None
+log_name = log_upload.name if log_upload else None
+packet_name = packet_upload.name if packet_upload else None
 with st.spinner("파일을 읽는 중입니다…"):
     if log_upload:
         try:
@@ -626,6 +767,28 @@ with st.spinner("파일을 읽는 중입니다…"):
             packet_result = read_upload(packet_upload, read_pcap)
         except ValueError as error:
             _show_file_error(error)
+    if demo_active:
+        missing_examples: list[str] = []
+        if DEMO_LOG_PATH.is_file():
+            try:
+                log_result = read_text_log(str(DEMO_LOG_PATH), "sshd")
+                log_name = DEMO_LOG_PATH.name
+            except (ValueError, OSError) as error:
+                _show_file_error(error) if isinstance(error, ValueError) else st.warning("예시 로그 파일을 읽지 못했습니다.")
+        else:
+            missing_examples.append(DEMO_LOG_PATH.name)
+        if DEMO_PACKET_PATH.is_file():
+            try:
+                packet_result = read_pcap(str(DEMO_PACKET_PATH))
+                packet_name = DEMO_PACKET_PATH.name
+            except (ValueError, OSError) as error:
+                _show_file_error(error) if isinstance(error, ValueError) else st.warning("예시 패킷 파일을 읽지 못했습니다.")
+        else:
+            missing_examples.append(DEMO_PACKET_PATH.name)
+        if missing_examples:
+            st.warning(
+                f"예시 파일을 찾지 못했습니다({', '.join(missing_examples)}). 저장소의 examples 폴더를 확인해 주세요."
+            )
 
 log_records = log_result.records if log_result else []
 packet_records = packet_result.records if packet_result else []
@@ -634,7 +797,7 @@ log_kind = "evtx" if log_upload and Path(log_upload.name).suffix.lower() == ".ev
 log_points = build_timeline(log_records, log_kind, time_settings)
 packet_points = build_timeline(packet_records, "pcap", time_settings)
 
-learning_tab, analysis_tab = st.tabs(["시나리오 학습", "분석"])
+learning_tab, analysis_tab = st.tabs(["시나리오 학습", "분석"], key="main_tabs")
 with learning_tab:
     _learning_view()
 
@@ -647,10 +810,10 @@ with analysis_tab:
     metrics[3].metric("읽지 못한 줄", log_result.unparsed if log_result else 0)
     st.caption("로그·패킷·대화의 전체 건수입니다.")
     _render_note_download(
-        [upload.name for upload in (log_upload, packet_upload) if upload],
+        [name for name in (log_name, packet_name) if name],
     )
     st.write(_summary_time(log_records, packet_records, log_kind, time_settings))
-    if not log_upload and not packet_upload:
+    if not log_name and not packet_name:
         st.info("아직 파일이 없습니다")
         st.write("로그나 pcap 파일을 올리면 여기에 요약이 나옵니다.")
     log_tab, packet_tab, conversation_tab = st.tabs(["로그 탭", "패킷 탭", "대화 요약 탭"])
@@ -693,15 +856,15 @@ with analysis_tab:
                             st.session_state.pop("time_link_from", None)
                         st.rerun()
                     packet_linked = numbers_near(packet_points, time_center, time_settings.window_seconds) if time_center is not None and time_from == "log" else set()
-                    if packet_upload and packet_linked:
+                    if packet_name and packet_linked:
                         st.info("패킷 탭에서 강조해 두었습니다")
-                    elif packet_upload and time_from == "packet" and linked:
+                    elif packet_name and time_from == "packet" and linked:
                         st.info("패킷 탭에서 고른 시각 앞뒤 몇 초를 강조해 두었습니다")
                 else:
                     st.info("로그 파일을 올리면 여기에 표가 나옵니다")
             else:
-                if log_result:
-                    _render_export_view("logs", LOG_COLUMNS, log_records, log_upload.name, "awk" if log_kind == "access" else None, kind_group=log_kind, conds=st.session_state.get("step6_로그", []), awk_ok=log_kind == "access")
+                if log_result and log_name:
+                    _render_export_view("logs", LOG_COLUMNS, log_records, log_name, "awk" if log_kind == "access" else None, kind_group=log_kind, conds=st.session_state.get("step6_로그", []), awk_ok=log_kind == "access")
                 else:
                     st.info("로그 파일을 올리면 여기에 내보내기 명령이 나옵니다")
 
@@ -740,9 +903,9 @@ with analysis_tab:
                             st.session_state.pop("time_link_from", None)
                         st.rerun()
                     log_linked = numbers_near(log_points, time_center, time_settings.window_seconds) if time_center is not None and time_from == "packet" else set()
-                    if log_upload and log_linked:
+                    if log_name and log_linked:
                         st.info("로그 탭에서 강조해 두었습니다")
-                    elif log_upload and time_from == "log" and linked:
+                    elif log_name and time_from == "log" and linked:
                         st.info("로그 탭에서 고른 시각 앞뒤 몇 초를 강조해 두었습니다")
                     if visible:
                         selected_packet = st.selectbox("패킷 상세", range(len(visible)), format_func=lambda i: f"패킷 #{visible[i].line_number}")
@@ -754,8 +917,8 @@ with analysis_tab:
                 else:
                     st.info("패킷 파일을 올리면 여기에 표가 나옵니다")
             else:
-                if packet_result:
-                    _render_export_view("packets", PACKET_COLUMNS, packet_records, packet_upload.name, "tshark", kind_group="pcap", conds=st.session_state.get("step6_패킷", []))
+                if packet_result and packet_name:
+                    _render_export_view("packets", PACKET_COLUMNS, packet_records, packet_name, "tshark", kind_group="pcap", conds=st.session_state.get("step6_패킷", []))
                 else:
                     st.info("패킷 파일을 올리면 여기에 내보내기 명령이 나옵니다")
 
@@ -781,9 +944,9 @@ with analysis_tab:
                 else:
                     st.info("패킷 파일을 올리면 여기에 대화 표가 나옵니다")
             else:
-                if packet_result:
+                if packet_result and packet_name:
                     choice = ColumnChoice("conversations", tuple(st.session_state.get("columns_conversations", list(CONVERSATION_COLUMNS))))
                     rows = table_rows(conversations, choice, time_settings, kind_group="pcap")
-                    st.download_button("CSV", to_csv(rows, choice), file_name=f"{Path(packet_upload.name).stem}.csv", mime="text/csv", key="conversations_csv")
+                    st.download_button("CSV", to_csv(rows, choice), file_name=f"{Path(packet_name).stem}.csv", mime="text/csv", key="conversations_csv")
                 else:
                     st.info("패킷 파일을 올리면 대화를 내보낼 수 있습니다")
