@@ -52,7 +52,7 @@ export function EvidenceNavBar({
           disabled={!canPrev}
           onClick={onPrev}
         >
-          ◀
+          &lt;
         </button>
         <button
           type="button"
@@ -61,7 +61,7 @@ export function EvidenceNavBar({
           disabled={!canNext}
           onClick={onNext}
         >
-          ▶
+          &gt;
         </button>
       </div>
 

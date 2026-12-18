@@ -234,7 +234,7 @@ def _validate_tz(log_tz: str) -> str:
         if not isinstance(log_tz, str) or not log_tz or len(log_tz) > 64:
             raise ValueError
         ZoneInfo(log_tz)
-    except (ZoneInfoNotFoundError, ValueError, KeyError):
+    except (ZoneInfoNotFoundError, ValueError, KeyError, OSError):
         raise HTTPException(400, "올바른 시간대(log_tz)가 아닙니다")
     return log_tz
 
