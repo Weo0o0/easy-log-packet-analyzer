@@ -114,6 +114,29 @@ export interface DissectResponse {
   };
 }
 
+export interface TimeSettings {
+  log_tz: string;
+  sshd_year: number | null;
+  window_seconds: number;
+}
+
+export interface EvidenceStep {
+  index: number;
+  total: number;
+  when: string | null;
+  when_text: string;
+  number: number;
+  summary: string;
+  explanation: string;
+  related_packets: number[];
+  chain: string[];
+}
+
+export interface EvidenceResponse {
+  alert: AlertItem;
+  steps: EvidenceStep[];
+}
+
 export interface UnifiedEvent {
   record: RecordItem;
   when: string | null;
@@ -133,6 +156,13 @@ export interface MainViewProps {
   selectedRecordId: string | null;
   onSelectRecord: (record: RecordItem) => void;
   selectedAlert: AlertItem | null;
+  evidenceSteps?: EvidenceStep[];
+  evidenceIndex?: number;
+  evidenceLoading?: boolean;
+  onEvidencePrev?: () => void;
+  onEvidenceNext?: () => void;
+  highlightedRecordId?: string | null;
+  scrollRequestKey?: number;
 }
 
 export interface TimelineBarProps {
@@ -147,11 +177,21 @@ export interface EventTableProps {
   segment: SegmentKind;
   selectedRecordId: string | null;
   onSelectRecord: (record: RecordItem) => void;
+  highlightedRecordId?: string | null;
+  scrollRequestKey?: number;
 }
 
 export interface InspectorProps {
   selectedRecord: RecordItem | null;
+  selectedEvent?: UnifiedEvent | null;
+  selectedAlert?: AlertItem | null;
   dissect: DissectResponse | null;
   loading: boolean;
   error: string | null;
+  windowSeconds?: number;
+  tutorEnabled?: boolean;
+  onPivotIp?: (ip: string) => void;
+  onPivotWindow?: (event: UnifiedEvent) => void;
+  onPivotFollowup?: (record: RecordItem) => void;
+  pivotFeedback?: string | null;
 }

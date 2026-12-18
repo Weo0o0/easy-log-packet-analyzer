@@ -159,14 +159,22 @@ def _scenario_paths(scenario_id: str) -> tuple[Path | None, Path | None]:
     return (log if log and log.is_file() else None, packet if packet and packet.is_file() else None)
 
 
-def _analyze_scenario(scenario_id: str, log_tz: str = "Asia/Seoul", window_seconds: int = 5):
+def _analyze_scenario(
+    scenario_id: str,
+    log_tz: str = "Asia/Seoul",
+    window_seconds: int = 5,
+    sshd_year: int | None = None,
+):
     log_path, packet_path = _scenario_paths(scenario_id)
-    year = datetime.now().year
-    if log_path:
-        import re
-        match = re.search(rb"\b((?:19|20)\d{2})\b", log_path.read_bytes()[:65536])
-        if match:
-            year = int(match.group(1))
+    if sshd_year is not None:
+        year = sshd_year
+    else:
+        year = datetime.now().year
+        if log_path:
+            import re
+            match = re.search(rb"\b((?:19|20)\d{2})\b", log_path.read_bytes()[:65536])
+            if match:
+                year = int(match.group(1))
     data = _sources(log_path, packet_path, "sshd", TimeSettings(log_tz=log_tz, sshd_year=year, window_seconds=window_seconds))
     data["scenario_id"] = scenario_id
     return data
@@ -199,8 +207,23 @@ def scenarios():
 
 
 @app.post("/api/analyze/scenario/{scenario_id}")
-def analyze_scenario(scenario_id: str):
-    data = _analyze_scenario(scenario_id)
+def analyze_scenario(
+    scenario_id: str,
+    log_tz: str = Query("Asia/Seoul"),
+    sshd_year: int | None = Query(None),
+    window_seconds: int = Query(5),
+):
+    _validate_tz(log_tz)
+    if not 1 <= window_seconds <= 60:
+        raise HTTPException(400, "window_seconds는 1~60 사이여야 합니다")
+    if sshd_year is not None and not 1970 <= sshd_year <= 2100:
+        raise HTTPException(400, "sshd_year는 1970~2100 사이여야 합니다")
+    data = _analyze_scenario(
+        scenario_id,
+        log_tz=log_tz,
+        window_seconds=window_seconds,
+        sshd_year=sshd_year,
+    )
     for key in ("_logs", "_packets", "_alerts", "_rules", "_settings", "_log_type"):
         del data[key]
     return data

@@ -7,6 +7,7 @@ import type {
   UnifiedEvent,
 } from "../types/api";
 import { EventTable } from "./EventTable";
+import { EvidenceNavBar } from "./EvidenceNavBar";
 import { TimelineBar, buildTimelineBuckets } from "./TimelineBar";
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
@@ -141,6 +142,13 @@ export function MainView({
   selectedRecordId,
   onSelectRecord,
   selectedAlert,
+  evidenceSteps = [],
+  evidenceIndex = 0,
+  evidenceLoading = false,
+  onEvidencePrev,
+  onEvidenceNext,
+  highlightedRecordId = null,
+  scrollRequestKey = 0,
 }: MainViewProps) {
   const [selectedBucketIndex, setSelectedBucketIndex] = useState<number | null>(null);
 
@@ -181,9 +189,22 @@ export function MainView({
   }, [buckets, effectiveBucketIndex, segmentFilteredEvents]);
 
   const visibleConversations = useMemo(() => {
-    if (!normalizedQuery) return conversations;
-    return conversations.filter((conv) => matchesConversation(conv, normalizedQuery));
-  }, [conversations, normalizedQuery]);
+    const chipTokens = activeChips
+      .filter((chip) => !chip.startsWith("±"))
+      .map((chip) => {
+        const sep = chip.search(/[:=]/);
+        return (sep > 0 ? chip.slice(sep + 1) : chip).trim().toLowerCase();
+      })
+      .filter(Boolean);
+
+    if (!normalizedQuery && chipTokens.length === 0) return conversations;
+    return conversations.filter((conv) => {
+      if (normalizedQuery && !matchesConversation(conv, normalizedQuery)) {
+        return false;
+      }
+      return chipTokens.every((token) => matchesConversation(conv, token));
+    });
+  }, [conversations, normalizedQuery, activeChips]);
 
   const displayedCount =
     segment === "conversation" ? visibleConversations.length : visibleEvents.length;
@@ -291,12 +312,25 @@ export function MainView({
         )}
       </div>
 
+      {selectedAlert && (
+        <EvidenceNavBar
+          alert={selectedAlert}
+          steps={evidenceSteps}
+          currentIndex={evidenceIndex}
+          loading={evidenceLoading}
+          onPrev={() => onEvidencePrev?.()}
+          onNext={() => onEvidenceNext?.()}
+        />
+      )}
+
       <EventTable
         events={visibleEvents}
         conversations={visibleConversations}
         segment={segment}
         selectedRecordId={selectedRecordId}
         onSelectRecord={onSelectRecord}
+        highlightedRecordId={highlightedRecordId}
+        scrollRequestKey={scrollRequestKey}
       />
     </section>
   );

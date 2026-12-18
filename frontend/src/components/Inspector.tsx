@@ -86,11 +86,36 @@ const statusBoxStyle: CSSProperties = {
 
 export function Inspector({
   selectedRecord,
+  selectedEvent = null,
+  selectedAlert = null,
   dissect,
   loading,
   error,
+  windowSeconds = 5,
+  tutorEnabled = true,
+  onPivotIp,
+  onPivotWindow,
+  onPivotFollowup,
+  pivotFeedback = null,
 }: InspectorProps) {
   const isLog = selectedRecord?.source === "log";
+  const pivotIp =
+    selectedRecord?.fields.srcip ?? selectedRecord?.fields.src ?? null;
+  const followupIp = pivotIp ?? selectedAlert?.track_value ?? null;
+  const canPivotWindow =
+    selectedEvent !== null && selectedEvent.timestampMs !== null;
+
+  const tutorWhy =
+    selectedAlert?.why?.trim() ||
+    (selectedRecord
+      ? `선택한 ${isLog ? "로그" : "패킷"}의 출발지·종류·시각 흐름을 확인합니다.`
+      : "");
+  const tutorNext =
+    selectedAlert?.next_steps?.trim() ||
+    "같은 IP의 전후 기록과 후속 성공·응답 여부를 비교하세요.";
+  const tutorCaution =
+    selectedAlert?.caution?.trim() ||
+    "단일 기록만으로 공격을 단정하지 말고 정상 작업 여부를 함께 확인하세요.";
 
   return (
     <aside className="inspector-pane inspector" aria-label="선택한 기록 해부" style={asideStyle}>
@@ -146,6 +171,87 @@ export function Inspector({
               <pre className="monospace" style={rawBoxStyle}>
                 {selectedRecord.raw}
               </pre>
+            </section>
+          )}
+
+          {selectedRecord && (
+            <section className="pivot-section" aria-label="1클릭 피벗">
+              <h3 style={sectionTitleStyle}>1클릭 피벗</h3>
+              <div className="pivot-actions">
+                <button
+                  type="button"
+                  className="pivot-btn"
+                  disabled={!pivotIp}
+                  title={
+                    pivotIp
+                      ? `${pivotIp}만 보기`
+                      : "선택한 행에 출발지 IP가 없습니다"
+                  }
+                  onClick={() => {
+                    if (pivotIp) onPivotIp?.(pivotIp);
+                  }}
+                >
+                  이 IP만 보기
+                </button>
+                <button
+                  type="button"
+                  className="pivot-btn mono"
+                  disabled={!canPivotWindow}
+                  title={
+                    canPivotWindow
+                      ? `선택 행 시각 기준 ±${windowSeconds}초 범위 보기`
+                      : "선택한 행에 시각 정보가 없습니다"
+                  }
+                  onClick={() => {
+                    if (selectedEvent && selectedEvent.timestampMs !== null) {
+                      onPivotWindow?.(selectedEvent);
+                    }
+                  }}
+                >
+                  ±{windowSeconds}초 주변 보기
+                </button>
+                <button
+                  type="button"
+                  className="pivot-btn"
+                  disabled={!followupIp}
+                  title={
+                    followupIp
+                      ? `${followupIp}의 후속 성공·응답 확인`
+                      : "출발지 IP가 없어 후속 성공을 확인할 수 없습니다"
+                  }
+                  onClick={() => onPivotFollowup?.(selectedRecord)}
+                >
+                  후속 성공 확인
+                </button>
+              </div>
+              {pivotFeedback && (
+                <p className="pivot-feedback" role="status">
+                  {pivotFeedback}
+                </p>
+              )}
+            </section>
+          )}
+
+          {tutorEnabled && (selectedAlert || selectedRecord) && (
+            <section className="tutor-box" aria-label="튜터 해설">
+              <h3 style={sectionTitleStyle}>튜터 해설</h3>
+              <dl className="tutor-box__list">
+                <div className="tutor-box__row">
+                  <dt className="tutor-box__term">왜 봐야 하나요</dt>
+                  <dd className="tutor-box__desc">{tutorWhy}</dd>
+                </div>
+                <div className="tutor-box__row">
+                  <dt className="tutor-box__term">다음 확인 단계</dt>
+                  <dd className="tutor-box__desc">{tutorNext}</dd>
+                </div>
+                <div className="tutor-box__row">
+                  <dt className="tutor-box__term">오해 주의</dt>
+                  <dd className="tutor-box__desc">{tutorCaution}</dd>
+                </div>
+              </dl>
+              <p className="tutor-box__disclaimer">
+                자동 참고용이며 최종 판단은 사람이 합니다.
+              </p>
             </section>
           )}
 
