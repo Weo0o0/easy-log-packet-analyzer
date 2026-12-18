@@ -16,8 +16,7 @@ const asideStyle: CSSProperties = {
   padding: "12px",
   overflowY: "auto",
   backgroundColor: "#161a20",
-  border: "1px solid #2a303a",
-  borderRadius: "6px",
+  borderLeft: "1px solid #2a303a",
   boxSizing: "border-box",
   color: "#e5e7eb",
   wordBreak: "keep-all",
@@ -94,7 +93,7 @@ export function Inspector({
   const isLog = selectedRecord?.source === "log";
 
   return (
-    <aside className="inspector" aria-label="기록 인스펙터" style={asideStyle}>
+    <aside className="inspector-pane inspector" aria-label="선택한 기록 해부" style={asideStyle}>
       <div style={headerStyle}>
         <h2 style={{ margin: 0, fontSize: "14px", fontWeight: 600, color: "#e5e7eb" }}>
           인스펙터

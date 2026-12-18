@@ -401,14 +401,12 @@ export function App() {
           )}
         </main>
 
-        <aside className="inspector-pane" aria-label="선택한 기록 해부">
-          <Inspector
-            selectedRecord={selectedRecord}
-            dissect={dissect}
-            loading={dissectLoading}
-            error={dissectError}
-          />
-        </aside>
+        <Inspector
+          selectedRecord={selectedRecord}
+          dissect={dissect}
+          loading={dissectLoading}
+          error={dissectError}
+        />
       </div>
     </div>
   );

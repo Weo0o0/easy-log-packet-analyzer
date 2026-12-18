@@ -21,19 +21,28 @@ const SEGMENTS: ReadonlyArray<{ id: SegmentKind; label: string }> = [
 function matchesEvent(ev: UnifiedEvent, needle: string): boolean {
   if (!needle) return true;
   const { record, when } = ev;
+  const sourceLabel = record.source === "log" ? "로그" : "패킷";
   if (
     record.raw.toLowerCase().includes(needle) ||
     record.kind.toLowerCase().includes(needle) ||
     record.source.toLowerCase().includes(needle) ||
     record.record_id.toLowerCase().includes(needle) ||
+    sourceLabel.includes(needle) ||
+    `source:${record.source}`.toLowerCase().includes(needle) ||
+    `kind:${record.kind}`.toLowerCase().includes(needle) ||
     (when !== null && when.toLowerCase().includes(needle))
   ) {
     return true;
   }
   for (const [key, value] of Object.entries(record.fields)) {
     if (!value) continue;
+    const lowerKey = key.toLowerCase();
     const lowerVal = value.toLowerCase();
-    if (lowerVal.includes(needle) || `${key.toLowerCase()}=${lowerVal}`.includes(needle)) {
+    if (
+      lowerVal.includes(needle) ||
+      `${lowerKey}=${lowerVal}`.includes(needle) ||
+      `${lowerKey}:${lowerVal}`.includes(needle)
+    ) {
       return true;
     }
   }
