@@ -1,5 +1,30 @@
 export type VerdictType = "후속 성공 없음" | "침해 의심 (성공 확인)" | "추가 확인 필요";
 export type SegmentKind = "all" | "log" | "packet" | "conversation";
+export type UploadLogType = "sshd" | "access" | "evtx";
+
+export interface ExportCsvPayload {
+  scenario_id?: string | null;
+  source?: "log" | "packet" | "conversation";
+  columns?: string[];
+  rows?: Array<Record<string, string | number | null>>;
+}
+
+export interface ExportNoteAlert {
+  rule_id?: string;
+  title: string;
+  severity?: string;
+  summary?: string;
+  verdict?: string;
+  evidence_lines?: number[];
+}
+
+export interface ExportNotePayload {
+  scenario_id?: string | null;
+  file_names?: string[];
+  alerts?: ExportNoteAlert[];
+  filters?: string[];
+  terms?: string[];
+}
 
 export interface ScenarioItem {
   id: string;

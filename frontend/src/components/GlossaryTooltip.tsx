@@ -150,6 +150,13 @@ export function GlossaryTooltip({
   const isOpen = Boolean(match) && (pinned || hovered);
 
   useEffect(() => {
+    if (!isOpen || !match) return;
+    window.dispatchEvent(
+      new CustomEvent<string>("elpa:glossary-viewed", { detail: match.term }),
+    );
+  }, [isOpen, match]);
+
+  useEffect(() => {
     if (!isOpen) {
       return;
     }

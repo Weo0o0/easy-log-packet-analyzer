@@ -377,6 +377,15 @@ export function GlossaryDrawer({
     return matches.filter((item) => categoryOf(item) === activeCategory);
   }, [query, glossary, activeCategory]);
 
+  useEffect(() => {
+    if (!isOpen || !query.trim() || filteredMatches.length === 0) return;
+    for (const item of filteredMatches.slice(0, 5)) {
+      window.dispatchEvent(
+        new CustomEvent<string>("elpa:glossary-viewed", { detail: item.term }),
+      );
+    }
+  }, [isOpen, query, filteredMatches]);
+
   const groupedMatches = useMemo(() => {
     const groups = new Map<string, GlossaryMatch[]>();
     for (const item of filteredMatches) {

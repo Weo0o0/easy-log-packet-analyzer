@@ -1,4 +1,5 @@
 export {
+  buildApiUrl,
   fetchAlertEvidence,
   fetchGlossary,
   translateQuery,
