@@ -1,0 +1,450 @@
+from __future__ import annotations
+
+import importlib
+import os
+import tempfile
+from dataclasses import asdict, is_dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+
+from elpa import build_conversations, read_pcap, read_text_log
+from elpa.export import (
+    CONVERSATION_COLUMNS,
+    LOG_COLUMNS,
+    PACKET_COLUMNS,
+    ColumnChoice,
+    table_rows,
+    to_csv,
+)
+from elpa.filters import FilterCond, load_filters, translate_query as translate_filter_query
+from elpa.layer_help import build_layer_help
+from elpa.lecture import build_incident_lecture
+from elpa.limits import MAX_FILE_BYTES
+from elpa.models import Record
+from elpa.notes import StudyNote, render_note
+from elpa.rules import evaluate_rules, load_rules
+from elpa.timeline import TimeSettings, build_timeline
+from elpa.tooltip import load_glossary
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = ROOT / "examples"
+_MAX_JSON_BYTES = 1 * 1024 * 1024
+_MAX_ITEMS = 64
+_MAX_STR_LEN = 256
+_MAX_RAW_LEN = 16384
+_ALLOWED_SOURCES = frozenset({"log", "packet", "pcap", "sshd", "access", "evtx", "conversation"})
+_ALLOWED_SUFFIXES = frozenset({".log", ".txt", ".pcap", ".pcapng", ".evtx"})
+app = FastAPI(title="ELPA API")
+
+
+def _parse_cors_origins(raw: str) -> list[str]:
+    origins = []
+    for item in raw.split(","):
+        origin = item.strip().rstrip("/")
+        if origin and "*" not in origin and origin.startswith(("http://", "https://")):
+            origins.append(origin)
+    return origins
+
+
+_origins = _parse_cors_origins(
+    os.getenv("ELPA_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+)
+
+
+@app.exception_handler(Exception)
+async def handle_unexpected_error(request: Request, exc: Exception):
+    return JSONResponse({"detail": "요청 처리 중 오류가 발생했습니다"}, status_code=500)
+
+
+@app.middleware("http")
+async def reject_oversize_upload(request: Request, call_next):
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        if not raw_len.isascii() or not raw_len.isdigit():
+            return JSONResponse({"detail": "요청 크기 헤더(Content-Length)가 올바르지 않습니다"}, status_code=400)
+        limit = MAX_FILE_BYTES if request.url.path == "/api/analyze/upload" else _MAX_JSON_BYTES
+        if int(raw_len) > limit:
+            msg = "파일 크기가 10MB 제한을 넘었습니다" if limit == MAX_FILE_BYTES else "요청 크기가 허용 한도를 넘었습니다"
+            return JSONResponse({"detail": msg}, status_code=413)
+    return await call_next(request)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_origins,
+    allow_credentials=bool(_origins),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
+)
+
+
+def _safe_data(value: Any) -> Any:
+    if is_dataclass(value):
+        return asdict(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, (list, tuple)):
+        return [_safe_data(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _safe_data(item) for key, item in value.items()}
+    return value
+
+
+def _sources(log_path: Path | None, packet_path: Path | None, log_type: str, settings: TimeSettings):
+    log_result = read_text_log(str(log_path), log_type) if log_path else None
+    packet_result = read_pcap(str(packet_path)) if packet_path else None
+    logs = log_result.records if log_result else []
+    packets = packet_result.records if packet_result else []
+    alerts = evaluate_rules(logs, target=log_type, settings=settings) if logs else []
+    alerts += evaluate_rules(packets, target="pcap", settings=settings) if packets else []
+    conversations = build_conversations(packets)
+    records = [
+        {"record_id": f"{source}:{record.line_number}", "source": source, **asdict(record)}
+        for source, items in (("log", logs), ("packet", packets))
+        for record in items
+    ]
+    rules, _ = load_rules()
+    rule_by_id = {rule.id: rule for rule in rules}
+    alert_data = []
+    for index, alert in enumerate(alerts):
+        item = asdict(alert)
+        item["alert_id"] = f"{alert.rule_id}:{index + 1}"
+        item.update(verdict="추가 확인 필요", verdict_evidence=[], verdict_reason="")
+        alert_data.append(item)
+    try:
+        verdict = importlib.import_module("elpa.verdict")
+    except ImportError:
+        verdict = None
+    if verdict and hasattr(verdict, "attach_verdicts"):
+        alerts = verdict.attach_verdicts(alerts, logs, conversations)
+        for item, alert in zip(alert_data, alerts):
+            item.update(asdict(alert))
+    timeline = build_timeline(logs, log_type, settings) + build_timeline(packets, "pcap", settings)
+    summary = {
+        "log_count": len(logs), "packet_count": len(packets),
+        "alert_count": len(alerts), "conversation_count": len(conversations),
+        "unparsed_count": (log_result.unparsed if log_result else 0) + (packet_result.unparsed if packet_result else 0),
+    }
+    return {
+        "scenario_id": None,
+        "log_name": log_path.name if log_path else None,
+        "packet_name": packet_path.name if packet_path else None,
+        "records": records,
+        "alerts": alert_data,
+        "conversations": [_safe_data(item) for item in conversations],
+        "timeline": [_safe_data(item) for item in timeline],
+        "summary": summary,
+        "_logs": logs, "_packets": packets, "_alerts": alerts,
+        "_rules": rule_by_id, "_settings": settings, "_log_type": log_type,
+    }
+
+
+def _scenario_paths(scenario_id: str) -> tuple[Path | None, Path | None]:
+    options = {
+        "ssh_repeated_fail": (EXAMPLES / "ssh_repeated_fail" / "auth.log", EXAMPLES / "ssh_repeated_fail" / "ssh_repeated_fail.pcap"),
+        "dns_query_answer": (None, EXAMPLES / "dns_query_answer" / "dns_query_answer.pcap"),
+        "udp_one_side": (None, EXAMPLES / "udp_one_side" / "udp_one_side.pcap"),
+    }
+    if not isinstance(scenario_id, str) or scenario_id not in options:
+        raise HTTPException(404, "시나리오를 찾을 수 없습니다")
+    log, packet = options[scenario_id]
+    if scenario_id == "ssh_repeated_fail" and (not packet or not packet.is_file()):
+        packet = EXAMPLES / "dns_query_answer" / "dns_query_answer.pcap"
+    return (log if log and log.is_file() else None, packet if packet and packet.is_file() else None)
+
+
+def _analyze_scenario(scenario_id: str, log_tz: str = "Asia/Seoul", window_seconds: int = 5):
+    log_path, packet_path = _scenario_paths(scenario_id)
+    year = datetime.now().year
+    if log_path:
+        import re
+        match = re.search(rb"\b((?:19|20)\d{2})\b", log_path.read_bytes()[:65536])
+        if match:
+            year = int(match.group(1))
+    data = _sources(log_path, packet_path, "sshd", TimeSettings(log_tz=log_tz, sshd_year=year, window_seconds=window_seconds))
+    data["scenario_id"] = scenario_id
+    return data
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/api/scenarios")
+def scenarios():
+    result = []
+    for scenario_id, title in (
+        ("ssh_repeated_fail", "SSH 로그인 실패"),
+        ("dns_query_answer", "DNS 질문과 대답"),
+        ("udp_one_side", "한쪽 방향만 보이는 UDP 대화"),
+    ):
+        log, packet = _scenario_paths(scenario_id)
+        data = _analyze_scenario(scenario_id)
+        ips = sorted({record.fields.get(key) for record in data["_logs"] + data["_packets"] for key in ("srcip", "src", "dst") if record.fields.get(key)})
+        result.append({
+            "id": scenario_id, "title": title,
+            "stages": [name for name, path in (("log", log), ("packet", packet)) if path],
+            "log_file": log.name if log else None, "packet_file": packet.name if packet else None,
+            "line_count": len(data["_logs"]), "packet_count": len(data["_packets"]),
+            "alert_count": len(data["_alerts"]), "ips": ips,
+        })
+    return result
+
+
+@app.post("/api/analyze/scenario/{scenario_id}")
+def analyze_scenario(scenario_id: str):
+    data = _analyze_scenario(scenario_id)
+    for key in ("_logs", "_packets", "_alerts", "_rules", "_settings", "_log_type"):
+        del data[key]
+    return data
+
+
+def _validate_tz(log_tz: str) -> str:
+    try:
+        if not isinstance(log_tz, str) or not log_tz or len(log_tz) > 64:
+            raise ValueError
+        ZoneInfo(log_tz)
+    except (ZoneInfoNotFoundError, ValueError, KeyError):
+        raise HTTPException(400, "올바른 시간대(log_tz)가 아닙니다")
+    return log_tz
+
+
+def _safe_upload_suffix(filename: str | None) -> str:
+    name = filename or ""
+    if "\x00" in name or ".." in name or "/" in name or "\\" in name or len(name) > _MAX_STR_LEN:
+        raise HTTPException(400, "올바르지 않은 파일 이름입니다")
+    suffix = Path(name).suffix.lower()
+    return suffix if suffix in _ALLOWED_SUFFIXES else ".dat"
+
+
+def _parse_record(raw_rec: Any) -> Record:
+    if not isinstance(raw_rec, dict) or not set(raw_rec).issubset({"line_number", "kind", "fields", "raw"}):
+        raise HTTPException(400, "record 형식이 올바르지 않습니다")
+    line_number = raw_rec.get("line_number")
+    kind = raw_rec.get("kind")
+    raw_text = raw_rec.get("raw", "")
+    fields = raw_rec.get("fields", {})
+    if (
+        isinstance(line_number, bool) or not isinstance(line_number, int) or line_number < 0
+        or not isinstance(kind, str) or len(kind) > _MAX_STR_LEN
+        or not isinstance(raw_text, str) or len(raw_text) > _MAX_RAW_LEN
+        or not isinstance(fields, dict) or len(fields) > _MAX_ITEMS
+    ):
+        raise HTTPException(400, "record 형식이 올바르지 않습니다")
+    clean_fields: dict[str, str | None] = {}
+    for k, v in fields.items():
+        if not isinstance(k, str) or len(k) > _MAX_STR_LEN or (v is not None and (not isinstance(v, str) or len(v) > _MAX_RAW_LEN)):
+            raise HTTPException(400, "record fields 형식이 올바르지 않습니다")
+        clean_fields[k] = v
+    return Record(line_number=line_number, kind=kind, fields=clean_fields, raw=raw_text)
+
+
+def _str_list(value: Any, name: str, *, allow_empty: bool = True) -> list[str]:
+    if not isinstance(value, list) or len(value) > _MAX_ITEMS or (not allow_empty and not value):
+        raise HTTPException(400, f"{name} 형식이 올바르지 않습니다")
+    if not all(isinstance(item, str) and len(item) <= _MAX_STR_LEN for item in value):
+        raise HTTPException(400, f"{name} 항목은 {_MAX_STR_LEN}자 이하 문자열이어야 합니다")
+    return value
+
+
+@app.post("/api/analyze/upload")
+async def analyze_upload(
+    request: Request,
+    log_file: UploadFile | None = File(None),
+    packet_file: UploadFile | None = File(None),
+    log_type: str = Form("sshd"),
+    log_tz: str = Form("Asia/Seoul"),
+    window_seconds: int = Form(5),
+):
+    if not log_file and not packet_file:
+        raise HTTPException(400, "로그 파일 또는 패킷 파일을 선택해 주세요")
+    if log_type not in ("sshd", "access"):
+        raise HTTPException(400, "log_type은 sshd 또는 access여야 합니다")
+    if not 1 <= window_seconds <= 60:
+        raise HTTPException(400, "window_seconds는 1~60 사이여야 합니다")
+    _validate_tz(log_tz)
+    settings = TimeSettings(log_tz=log_tz, sshd_year=datetime.now().year, window_seconds=window_seconds)
+    paths: dict[str, Path] = {}
+    total = 0
+    try:
+        for key, upload in (("log", log_file), ("packet", packet_file)):
+            if upload is None:
+                continue
+            suffix = _safe_upload_suffix(upload.filename)
+            temp = tempfile.NamedTemporaryFile(delete=False, prefix="elpa_", suffix=suffix)
+            paths[key] = Path(temp.name)
+            try:
+                while chunk := await upload.read(65536):
+                    total += len(chunk)
+                    if total > MAX_FILE_BYTES:
+                        raise HTTPException(413, "파일 크기가 10MB 제한을 넘었습니다")
+                    temp.write(chunk)
+            finally:
+                temp.close()
+        if packet_file and log_file and log_type == "sshd":
+            packets = read_pcap(str(paths["packet"])).records
+            if packets and packets[0].fields.get("time"):
+                try:
+                    year = datetime.fromtimestamp(float(packets[0].fields["time"]), timezone.utc).year
+                    settings = TimeSettings(log_tz=log_tz, sshd_year=year, window_seconds=window_seconds)
+                except (ValueError, OverflowError, OSError):
+                    pass
+        try:
+            data = _sources(paths.get("log"), paths.get("packet"), log_type, settings)
+        except (ValueError, OSError):
+            raise HTTPException(400, "업로드한 파일을 분석할 수 없습니다")
+        for key in ("_logs", "_packets", "_alerts", "_rules", "_settings", "_log_type"):
+            del data[key]
+        return data
+    finally:
+        for upload in (log_file, packet_file):
+            if upload is not None:
+                await upload.close()
+        for path in paths.values():
+            path.unlink(missing_ok=True)
+
+
+def _get_record(record_id: str, scenario_id: str | None) -> tuple[Record, str, dict]:
+    if not scenario_id:
+        raise HTTPException(404, "시나리오 기록을 찾을 수 없습니다")
+    data = _analyze_scenario(scenario_id)
+    for source, records in (("log", data["_logs"]), ("packet", data["_packets"])):
+        for record in records:
+            if record_id in (f"{source}:{record.line_number}", str(record.line_number)):
+                return record, source, data
+    raise HTTPException(404, "기록을 찾을 수 없습니다")
+
+
+def _dissect(record: Record, source: str):
+    from elpa.dissector import dissect_record
+    return {"record": asdict(record), "pieces": [_safe_data(item) for item in dissect_record(record)], "layer_help": _safe_data(build_layer_help(record, source))}
+
+
+@app.get("/api/records/{record_id}/dissect")
+def get_dissect(record_id: str, scenario_id: str | None = Query(None)):
+    record, source, _ = _get_record(record_id, scenario_id)
+    return _dissect(record, source)
+
+
+@app.post("/api/records/dissect")
+def post_dissect(body: dict):
+    if body.get("scenario_id") is not None:
+        scenario_id = body.get("scenario_id")
+        record_id = body.get("record_id")
+        if not isinstance(scenario_id, str) or not isinstance(record_id, str) or len(record_id) > _MAX_STR_LEN:
+            raise HTTPException(400, "record 또는 유효한 scenario_id와 record_id가 필요합니다")
+        record, source, _ = _get_record(record_id, scenario_id)
+    else:
+        if "record" not in body:
+            raise HTTPException(400, "record 또는 유효한 scenario_id와 record_id가 필요합니다")
+        record = _parse_record(body["record"])
+        source = body.get("source", "log")
+        if not isinstance(source, str) or source not in _ALLOWED_SOURCES:
+            raise HTTPException(400, "source 형식이 올바르지 않습니다")
+    return _dissect(record, source)
+
+
+def _evidence(alert_id: str, scenario_id: str):
+    data = _analyze_scenario(scenario_id)
+    alert = next((item for index, item in enumerate(data["_alerts"], 1) if f"{item.rule_id}:{index}" == alert_id), None)
+    if alert is None:
+        raise HTTPException(404, "경고를 찾을 수 없습니다")
+    rule = data["_rules"].get(alert.rule_id)
+    steps = build_incident_lecture(alert, data["_logs"], rule=rule, packet_records=data["_packets"], log_kind=data["_log_type"], settings=data["_settings"])
+    return {"alert": asdict(alert), "steps": [_safe_data(step) for step in steps]}
+
+
+@app.get("/api/alerts/{alert_id}/evidence")
+def get_evidence(alert_id: str, scenario_id: str = Query(...)):
+    return _evidence(alert_id, scenario_id)
+
+
+@app.post("/api/alerts/evidence")
+def post_evidence(body: dict):
+    alert_id = body.get("alert_id")
+    scenario_id = body.get("scenario_id")
+    if (
+        not isinstance(alert_id, str) or not alert_id or len(alert_id) > _MAX_STR_LEN
+        or not isinstance(scenario_id, str) or not scenario_id or len(scenario_id) > _MAX_STR_LEN
+    ):
+        raise HTTPException(400, "scenario_id와 alert_id가 필요합니다")
+    return _evidence(alert_id, scenario_id)
+
+
+@app.post("/api/query/translate")
+def translate_query(body: dict):
+    raw_filters = body.get("filters", [])
+    if not isinstance(raw_filters, list) or len(raw_filters) > _MAX_ITEMS:
+        raise HTTPException(400, "filters는 최대 64개 이하 목록이어야 합니다")
+    conds = []
+    for item in raw_filters:
+        if not isinstance(item, dict):
+            raise HTTPException(400, "각 필터에 field와 value가 필요합니다")
+        field = item.get("field")
+        op = item.get("op", "==")
+        value = item.get("value")
+        if (
+            not isinstance(field, str) or not field or len(field) > _MAX_STR_LEN
+            or not isinstance(op, str) or len(op) > 16
+            or not isinstance(value, str) or len(value) > _MAX_STR_LEN
+        ):
+            raise HTTPException(400, "각 필터에 올바른 field와 value가 필요합니다")
+        conds.append(FilterCond(field, op, value))
+    filename = body.get("filename")
+    if filename is not None and (not isinstance(filename, str) or len(filename) > _MAX_STR_LEN):
+        raise HTTPException(400, "filename 형식이 올바르지 않습니다")
+    selected_alert = body.get("selected_alert")
+    if selected_alert is not None and (not isinstance(selected_alert, dict) or len(selected_alert) > _MAX_ITEMS):
+        raise HTTPException(400, "selected_alert 형식이 올바르지 않습니다")
+    selected_record = _parse_record(body["selected_record"]) if body.get("selected_record") is not None else None
+    return translate_filter_query(
+        conds,
+        load_filters(),
+        filename=filename or None,
+        selected_record=selected_record,
+        selected_alert=selected_alert,
+    )
+
+
+@app.get("/api/glossary")
+def glossary():
+    return load_glossary()
+
+
+@app.post("/api/export/csv")
+def export_csv(body: dict):
+    data = _analyze_scenario(body.get("scenario_id", "ssh_repeated_fail"))
+    source = body.get("source", "log")
+    if source not in ("log", "packet", "conversation"):
+        raise HTTPException(400, "source는 log, packet, conversation 중 하나여야 합니다")
+    if source == "conversation":
+        items, default_cols, kind = build_conversations(data["_packets"]), list(CONVERSATION_COLUMNS), None
+    elif source == "packet":
+        items, default_cols, kind = data["_packets"], list(PACKET_COLUMNS), "pcap"
+    else:
+        items, default_cols, kind = data["_logs"], list(LOG_COLUMNS), "sshd"
+    columns = _str_list(body["columns"], "columns", allow_empty=False) if "columns" in body else default_cols
+    choice = ColumnChoice(source, tuple(columns))
+    rows = table_rows(items, choice, data["_settings"], kind_group=kind)
+    return Response(to_csv(rows, choice), media_type="text/csv; charset=utf-8")
+
+
+@app.post("/api/export/note")
+def export_note(body: dict):
+    data = _analyze_scenario(body.get("scenario_id", "ssh_repeated_fail"))
+    alerts = data["_alerts"]
+    note = StudyNote(
+        file_names=[name for name in (data["log_name"], data["packet_name"]) if name],
+        alerts=alerts,
+        filters=_str_list(body.get("filters", []), "filters"),
+        terms=_str_list(body.get("terms", []), "terms"),
+        created_at=datetime.now().astimezone(),
+    )
+    return Response(render_note(note), media_type="text/markdown; charset=utf-8")

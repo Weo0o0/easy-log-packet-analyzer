@@ -105,6 +105,9 @@ class Alert:
     wireshark_filter: str = ""
     caution: str = ""
     suricata_example: str = ""
+    verdict: str = ""
+    verdict_evidence: tuple[int, ...] = ()
+    verdict_reason: str = ""
 
     @property
     def 왜_이상한가(self) -> str:

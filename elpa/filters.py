@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from elpa.models import Record
 _FILTERS_PATH = Path(__file__).resolve().parents[1] / "filters.yaml"
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9._:-]+$")
 _SAFE_AWK_COL = re.compile(r"^\$[1-9]\d*$")
+_SAFE_WS_EXPR = re.compile(r"^[A-Za-z0-9._:=&|!()<> -]+$")
 
 
 @dataclass(frozen=True)
@@ -130,3 +132,149 @@ def to_awk(
         parts.append(f'{col} == "{cond.value}"')
     expr = " && ".join(parts)
     return f"awk '{expr}' {shlex.quote(filename)}"
+
+
+def _alert_str(alert: object | None, attr: str) -> str | None:
+    if alert is None:
+        return None
+    val = alert.get(attr) if isinstance(alert, dict) else getattr(alert, attr, None)
+    if isinstance(val, str) and val.strip():
+        return val.strip()
+    return None
+
+
+def _conds_untranslatable_reason(conds: Sequence[FilterCond], table: dict) -> str:
+    if not isinstance(table, dict) or not table:
+        return "번역 표가 비어 있어 명령으로 바꿀 수 없어요"
+    for cond in conds:
+        if cond.op != "==":
+            return "지원하지 않는 비교 연산자라 명령으로 바꿀 수 없어요"
+        if not _SAFE_VALUE.match(cond.value):
+            return "필터 값에 허용되지 않은 문자가 있어 명령으로 바꿀 수 없어요"
+    return "이 열은 Wireshark 필터로 바꿀 수 없어요"
+
+
+def translate_query(
+    conds: Sequence[FilterCond],
+    table: dict,
+    *,
+    filename: str | None = None,
+    selected_record: Record | None = None,
+    selected_alert: object | None = None,
+) -> dict[str, str | None]:
+    """Translate conditions (or fallback alert/record) into CLI filter commands."""
+    cond_list = list(conds) if conds else []
+    suricata = _alert_str(selected_alert, "suricata_example")
+    bad_filename = bool(filename) and "\x00" in filename
+
+    if cond_list:
+        ws = to_wireshark(cond_list, table)
+        tshark = to_tshark(cond_list, table, filename) if filename else None
+        awk = to_awk(cond_list, table, filename) if filename else None
+        reason: str | None = None
+        if ws is None:
+            reason = _conds_untranslatable_reason(cond_list, table)
+        elif bad_filename:
+            reason = "파일 이름에 허용되지 않은 문자가 있어 명령으로 바꿀 수 없어요"
+        return {
+            "wireshark": ws,
+            "tshark": tshark,
+            "awk": awk,
+            "suricata": suricata,
+            "reason": reason,
+        }
+
+    if selected_alert is not None:
+        raw_ws = _alert_str(selected_alert, "wireshark_filter")
+        if raw_ws is not None:
+            if "{track}" in raw_ws:
+                track = _alert_str(selected_alert, "track_value")
+                if track and _SAFE_VALUE.match(track):
+                    raw_ws = raw_ws.replace("{track}", track)
+                else:
+                    return {
+                        "wireshark": None,
+                        "tshark": None,
+                        "awk": None,
+                        "suricata": suricata,
+                        "reason": "경고 필터에 허용되지 않은 문자가 있어 명령으로 바꿀 수 없어요",
+                    }
+            if not _SAFE_WS_EXPR.match(raw_ws):
+                return {
+                    "wireshark": None,
+                    "tshark": None,
+                    "awk": None,
+                    "suricata": suricata,
+                    "reason": "경고 필터에 허용되지 않은 문자가 있어 명령으로 바꿀 수 없어요",
+                }
+            tshark = (
+                f'tshark -r {shlex.quote(filename)} -Y "{raw_ws}"'
+                if filename and not bad_filename
+                else None
+            )
+            reason = (
+                "파일 이름에 허용되지 않은 문자가 있어 명령으로 바꿀 수 없어요"
+                if bad_filename
+                else None
+            )
+            return {
+                "wireshark": raw_ws,
+                "tshark": tshark,
+                "awk": None,
+                "suricata": suricata,
+                "reason": reason,
+            }
+        if suricata is not None and selected_record is None:
+            return {
+                "wireshark": None,
+                "tshark": None,
+                "awk": None,
+                "suricata": suricata,
+                "reason": "이 경고에는 Wireshark 필터가 없어요",
+            }
+
+    if selected_record is not None:
+        ip_field: str | None = None
+        ip_val: str | None = None
+        for candidate in ("srcip", "src"):
+            val = selected_record.fields.get(candidate)
+            if isinstance(val, str) and val.strip():
+                ip_field = candidate
+                ip_val = val.strip()
+                break
+        if ip_field is None or ip_val is None:
+            return {
+                "wireshark": None,
+                "tshark": None,
+                "awk": None,
+                "suricata": suricata,
+                "reason": "선택한 줄에 출발지 IP가 없어 필터를 만들 수 없어요",
+            }
+        rec_conds = [FilterCond(ip_field, "==", ip_val)]
+        ws = to_wireshark(rec_conds, table)
+        tshark = to_tshark(rec_conds, table, filename) if filename else None
+        awk = (
+            to_awk(rec_conds, table, filename)
+            if filename and selected_record.kind == "access.log"
+            else None
+        )
+        reason = None
+        if ws is None:
+            reason = _conds_untranslatable_reason(rec_conds, table)
+        elif bad_filename:
+            reason = "파일 이름에 허용되지 않은 문자가 있어 명령으로 바꿀 수 없어요"
+        return {
+            "wireshark": ws,
+            "tshark": tshark,
+            "awk": awk,
+            "suricata": suricata,
+            "reason": reason,
+        }
+
+    return {
+        "wireshark": None,
+        "tshark": None,
+        "awk": None,
+        "suricata": suricata,
+        "reason": "적용된 필터나 선택한 항목이 없어요",
+    }
