@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -151,6 +152,29 @@ def _empty_step(alert: Alert, rule: Rule | None) -> LectureStep:
     )
 
 
+_PACKET_TIMELINE_CACHE: OrderedDict[
+    tuple[int, TimeSettings], tuple[list[Record], list[TimePoint]]
+] = OrderedDict()
+_PACKET_TIMELINE_CACHE_LIMIT = 4
+
+
+def _packet_timeline(packet_records: list[Record], settings: TimeSettings) -> list[TimePoint]:
+    key = (id(packet_records), settings)
+    cached = _PACKET_TIMELINE_CACHE.get(key)
+    if cached is not None and cached[0] is packet_records:
+        _PACKET_TIMELINE_CACHE.move_to_end(key)
+        return cached[1]
+    try:
+        points = build_timeline(list(packet_records), "pcap", settings)
+    except (TypeError, ValueError, OverflowError):
+        points = []
+    _PACKET_TIMELINE_CACHE[key] = (packet_records, points)
+    _PACKET_TIMELINE_CACHE.move_to_end(key)
+    if len(_PACKET_TIMELINE_CACHE) > _PACKET_TIMELINE_CACHE_LIMIT:
+        _PACKET_TIMELINE_CACHE.popitem(last=False)
+    return points
+
+
 def build_incident_lecture(
     alert: Alert,
     records: list[Record],
@@ -182,12 +206,7 @@ def build_incident_lecture(
     points = build_timeline([rec for _, rec in picked], log_kind, active) if picked else []
     ordered = sorted(zip(points, (rec for _, rec in picked)), key=lambda pair: _sort_key(pair[0]))
 
-    packet_points: list[TimePoint] = []
-    if packet_records:
-        try:
-            packet_points = build_timeline(list(packet_records), "pcap", active)
-        except (TypeError, ValueError, OverflowError):
-            packet_points = []
+    packet_points = _packet_timeline(packet_records, active) if packet_records else []
     window = getattr(active, "window_seconds", 5)
     if not isinstance(window, int) or isinstance(window, bool):
         window = 5
