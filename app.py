@@ -50,6 +50,7 @@ from elpa.layer_help import (
 )
 from elpa.learning import load_learning
 from elpa.notes import StudyNote, render_note
+from elpa.tooltip import annotate_terms, load_glossary, render_term, tooltip_css
 
 HELP_PATH = Path(__file__).resolve().with_name("help.yaml")
 EXAMPLES_DIR = Path(__file__).resolve().parent / "examples"
@@ -201,6 +202,18 @@ def _log_time_display(record: Record, kind_group: str, settings: TimeSettings) -
 
 
 HELP = load_help()
+GLOSSARY = load_glossary(HELP_PATH)
+
+# Lucian UX/UI Prompt #437 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#437
+_TOOLTIP_THEME_CSS = """<style>
+:root{--ux-accent:#38BDF8;--ux-surface:#0E1117;--ux-surface-2:#262730;--ux-ink:#FAFAFA;--ux-line-2:#2d3a4f;--ux-ease:cubic-bezier(.2,.8,.2,1)}
+.elpa-term:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px;border-radius:2px}
+.elpa-term>.elpa-tip{font-weight:400;text-align:left;max-width:min(320px,calc(100vw - 32px));animation:elpa-tip-in .16s var(--ux-ease)}
+@keyframes elpa-tip-in{from{opacity:0;transform:translateY(4px) scale(.96)}to{opacity:1;transform:none}}
+.elpa-term-bar{display:flex;flex-wrap:wrap;gap:6px 10px;margin-bottom:8px;padding:8px 10px;border-radius:8px;background:var(--ux-surface-2);border:1px solid var(--ux-line-2);font-size:13px;line-height:1.6}
+.elpa-term-card{margin:4px 0 10px;padding:10px 12px;border-radius:8px;background:var(--ux-surface);border:1px solid var(--ux-line-2);color:var(--ux-ink);font-size:13px;line-height:1.5}
+@media (prefers-reduced-motion:reduce){.elpa-term>.elpa-tip{animation:none!important}}
+</style>"""
 
 
 @st.cache_data(show_spinner=False)
@@ -215,7 +228,7 @@ def _show_layer_help(item, source: str) -> None:
     layer_help = build_layer_help(item, source, layers, scenarios)
     layer_help = replace(layer_help, notes=(*layer_help.notes, *notices))
     with st.container(border=True):
-        st.markdown(render_layer_help(layer_help), unsafe_allow_html=True)
+        st.markdown(render_layer_help(layer_help, glossary=GLOSSARY), unsafe_allow_html=True)
 
 
 def _show_parse_notices(result: ParseResult, *, packets: bool = False) -> None:
@@ -355,16 +368,45 @@ def _note_log_add(kind: str, value: str) -> None:
         keys.add(entry)
 
 
+def _render_help_detail(term: str, meaning: object) -> None:
+    title = render_term(term, GLOSSARY)
+    if isinstance(meaning, dict):
+        parts = []
+        cat = str(meaning.get("분류") or "").strip()
+        desc = str(meaning.get("뜻") or "").strip()
+        analogy = str(meaning.get("비유") or "").strip()
+        if cat:
+            parts.append(f'<span class="elpa-tip-cat">{escape(cat)}</span>')
+        parts.append(f'<span class="elpa-tip-term">{title}</span>')
+        if desc:
+            parts.append(f'<span class="elpa-tip-meaning">{escape(desc)}</span>')
+        if analogy:
+            parts.append(f'<span class="elpa-tip-analogy">비유: {escape(analogy)}</span>')
+        body = "".join(parts)
+    else:
+        body = (
+            f'<span class="elpa-tip-term">{title}</span>'
+            f'<span class="elpa-tip-meaning">{escape(str(meaning))}</span>'
+        )
+    st.markdown(f'<div class="elpa-term-card">{body}</div>', unsafe_allow_html=True)
+
+
 def _render_help_terms(scope: str) -> None:
     with st.expander("용어 도움말 (?)", expanded=False):
+        if GLOSSARY:
+            chips = " · ".join(render_term(term, GLOSSARY) for term in GLOSSARY)
+            st.markdown(f'<div class="elpa-term-bar">{chips}</div>', unsafe_allow_html=True)
         for group, terms in HELP.items():
+            if not isinstance(terms, dict):
+                continue
+            st.caption(group)
             for term, meaning in terms.items():
                 key = f"{group}.{term}"
                 if st.button(f"? {term}", key=f"help_term_{scope}_{key}"):
                     _note_log_add("term", key)
                     st.session_state["open_help_term"] = key
                 if st.session_state.get("open_help_term") == key:
-                    st.write(meaning)
+                    _render_help_detail(term, meaning)
 
 
 def _filtered_records(records: list[Record], kind: str) -> list[Record]:
@@ -481,15 +523,25 @@ def _render_alerts(
             st.text(f"[!] [분류: {alert.category}] [level: {alert.level}]")
             st.text(f"[신뢰도: {alert.confidence}]")
             st.text(f"제목: {alert.msg}")
-            st.text(f"왜 이상한가: {rule.why}")
+            st.markdown(
+                f"<div>왜 이상한가: {annotate_terms(rule.why, GLOSSARY)}</div>",
+                unsafe_allow_html=True,
+            )
             st.text("근거: " + ", ".join(map(str, alert.evidence)) + "  [원본 보기]")
             if alert.confidence == "더 확인 필요":
                 st.text(f"더 확인 필요: {alert.confidence_reason}")
             else:
                 st.text(f"신뢰도 판단: {alert.confidence_reason}")
-            st.text(f"다음 확인 단계: {rule.next_steps}")
+            st.markdown(
+                f"<div>다음 확인 단계: {annotate_terms(rule.next_steps, GLOSSARY)}</div>",
+                unsafe_allow_html=True,
+            )
             st.text("Wireshark에서는: " + rule.wireshark_filter.replace("{track}", alert.track_value))
-            st.text(f"오해 주의: {rule.caution}")
+            st.text("오해 주의:")
+            st.markdown(
+                f"<div>{annotate_terms(rule.caution, GLOSSARY)}</div>",
+                unsafe_allow_html=True,
+            )
             choice = st.selectbox(
                 "[원본 보기] 근거 줄/패킷 강조", [None, *alert.evidence],
                 format_func=lambda value: "선택 안 함" if value is None else str(value),
@@ -689,8 +741,12 @@ def _render_note_download(file_names: list[str]) -> None:
 
 
 st.set_page_config(page_title="easy-log-packet-analyzer", layout="wide")
+st.markdown(tooltip_css() + _TOOLTIP_THEME_CSS, unsafe_allow_html=True)
 st.title("easy-log-packet-analyzer")
-st.write("로그와 패킷을 한곳에서, 쉬운 한국어로")
+st.markdown(
+    f"<div>{annotate_terms('로그와 패킷을 한곳에서, 쉬운 한국어로', GLOSSARY)}</div>",
+    unsafe_allow_html=True,
+)
 st.caption("지원: auth.log(sshd) · access.log · .evtx · .pcap/.pcapng · 최대 10MB")
 
 with st.sidebar:
@@ -911,6 +967,11 @@ with analysis_tab:
                         selected_packet = st.selectbox("패킷 상세", range(len(visible)), format_func=lambda i: f"패킷 #{visible[i].line_number}")
                         record = visible[selected_packet]
                         with st.expander(f"#{record.line_number} {record.fields.get('summary') or record.kind}", expanded=False):
+                            summary_text = str(record.fields.get("summary") or record.kind)
+                            st.markdown(
+                                f"<div>패킷 흐름: {annotate_terms(summary_text, GLOSSARY)}</div>",
+                                unsafe_allow_html=True,
+                            )
                             st.write({key: value for key, value in record.fields.items() if value is not None})
                             st.text(f"Wireshark에서는: frame.number == {record.line_number}")
                             st.text("원본 값: 확인 못 함")
@@ -926,7 +987,10 @@ with analysis_tab:
         subtabs, active = _subtab("conversation", ["요약", "표", "내보내기·명령어"])
         with subtabs[active]:
             if active == 0:
-                st.write("대화를 먼저 보고, 필요하면 패킷으로 내려갑니다")
+                st.markdown(
+                    f"<div>{annotate_terms('대화를 먼저 보고, 필요하면 패킷으로 내려갑니다', GLOSSARY)}</div>",
+                    unsafe_allow_html=True,
+                )
                 if packet_result:
                     st.session_state["step7_conversation_highlights"] = _render_alerts(packet_records, "pcap", time_settings, scope="conversation", unparsed=packet_result.unparsed, hint_items=conversations, hint_target="conversation")
                 else:

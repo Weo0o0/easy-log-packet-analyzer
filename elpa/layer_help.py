@@ -553,8 +553,14 @@ def render_layer_help(
     source: str | None = None,
     layers: Sequence[LayerInfo] | None = None,
     scenarios: Sequence[Scenario] | None = None,
+    *,
+    glossary: dict[str, dict[str, str]] | None = None,
 ) -> str:
     """Render the layer picture and scenarios as a safe HTML string."""
+    # Lazy import avoids circular import since elpa.tooltip imports _esc from here.
+    from elpa.tooltip import annotate_terms, load_glossary
+
+    terms = load_glossary() if glossary is None else glossary
     if isinstance(help_or_item, LayerHelp):
         layer_help = help_or_item
         if item is not None:
@@ -574,8 +580,8 @@ def render_layer_help(
         labels = layer_help.layer_labels
 
     parts: list[str] = [
-        '<div class="elpa-layer-help" style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px;">',
-        '<div style="font-weight: 700; margin-bottom: 8px;">이 기록은 어느 계층?</div>',
+        '<div class="elpa-layer-help" style="border: 1px solid #2d3a4f; border-radius: 8px; padding: 12px; background: #161b22;">',
+        f'<div style="font-weight: 700; margin-bottom: 8px;">{annotate_terms("이 기록은 어느 계층?", terms)}</div>',
     ]
 
     ordered_layers = sorted(layer_help.layers, key=lambda l: l.order, reverse=True)
@@ -602,14 +608,14 @@ def render_layer_help(
                 status = "← 지금 고른 것 (들어 있음)" if is_present else "← 지금 고른 것"
             elif is_present:
                 style = (
-                    "border: 1px solid #94a3b8; "
+                    "border: 1px solid #475569; "
                     "padding: 6px 10px; margin: 4px 0; border-radius: 4px;"
                 )
                 marker = "&nbsp;&nbsp;"
                 status = "들어 있음"
             else:
                 style = (
-                    "border: 1px solid #e2e8f0; "
+                    "border: 1px solid #2d3a4f; opacity: 0.72; "
                     "padding: 6px 10px; margin: 4px 0; border-radius: 4px;"
                 )
                 marker = "&nbsp;&nbsp;"
@@ -625,24 +631,24 @@ def render_layer_help(
         if current_info is not None:
             parts.append(
                 f'<div style="margin-top: 8px;">'
-                f"{_esc(current_info.name)}: {_esc(current_info.text)}"
+                f"{annotate_terms(current_info.name, terms)}: {annotate_terms(current_info.text, terms)}"
                 f"</div>"
             )
         else:
             parts.append('<div style="margin-top: 8px;">설명 없음</div>')
 
-    parts.append('<hr style="margin: 10px 0; border: 0; border-top: 1px solid #cbd5e1;" />')
+    parts.append('<hr style="margin: 10px 0; border: 0; border-top: 1px solid #2d3a4f;" />')
     parts.append('<div style="font-weight: 700; margin-bottom: 6px;">이런 상황에서 보입니다</div>')
 
     if layer_help.scenarios:
         for sc in layer_help.scenarios:
-            checks = ", ".join(_esc(c) for c in sc.check_next)
+            checks = ", ".join(annotate_terms(c, terms) for c in sc.check_next)
             parts.append(
                 '<div style="margin-bottom: 8px;">'
                 f'<div style="font-weight: 600;">{_esc(sc.title)}</div>'
-                f"<div>왜: {_esc(sc.why)}</div>"
+                f"<div>왜: {annotate_terms(sc.why, terms)}</div>"
                 f"<div>다음에 볼 것: {checks}</div>"
-                f"<div>오해 주의: {_esc(sc.caution)}</div>"
+                f"<div>오해 주의: {annotate_terms(sc.caution, terms)}</div>"
                 "</div>"
             )
     elif "이 기록에 맞는 예시 상황: 설명 없음" not in layer_help.notes:
