@@ -21,6 +21,8 @@ protocol:
 
 srcip:
   target: access
+  wireshark: "ip.src == {v}"
+  tshark_e: ip.src
   awk: "$1"
 
 status:
