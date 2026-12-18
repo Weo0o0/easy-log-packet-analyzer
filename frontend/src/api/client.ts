@@ -1,7 +1,9 @@
 import type {
   AnalyzeResponse,
   DissectResponse,
+  EvidenceResponse,
   ScenarioItem,
+  TimeSettings,
 } from "../types/api";
 
 export type DissectRequest =
@@ -52,11 +54,36 @@ export function fetchScenarios(signal?: AbortSignal): Promise<ScenarioItem[]> {
 export function analyzeScenario(
   scenarioId: string,
   signal?: AbortSignal,
+  timeSettings?: Partial<TimeSettings>,
 ): Promise<AnalyzeResponse> {
-  return requestJson<AnalyzeResponse>(
-    `/api/analyze/scenario/${encodeURIComponent(scenarioId)}`,
+  const params = new URLSearchParams();
+  if (timeSettings?.log_tz) {
+    params.set("log_tz", timeSettings.log_tz);
+  }
+  if (timeSettings?.sshd_year != null) {
+    params.set("sshd_year", String(timeSettings.sshd_year));
+  }
+  if (timeSettings?.window_seconds != null) {
+    params.set("window_seconds", String(timeSettings.window_seconds));
+  }
+  const query = params.toString();
+  const url = `/api/analyze/scenario/${encodeURIComponent(scenarioId)}${query ? `?${query}` : ""}`;
+  return requestJson<AnalyzeResponse>(url, {
+    method: "POST",
+    signal,
+  });
+}
+
+export function fetchAlertEvidence(
+  alertId: string,
+  scenarioId: string,
+  signal?: AbortSignal,
+): Promise<EvidenceResponse> {
+  const params = new URLSearchParams({ scenario_id: scenarioId });
+  return requestJson<EvidenceResponse>(
+    `/api/alerts/${encodeURIComponent(alertId)}/evidence?${params.toString()}`,
     {
-      method: "POST",
+      method: "GET",
       signal,
     },
   );

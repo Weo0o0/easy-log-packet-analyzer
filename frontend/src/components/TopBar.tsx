@@ -1,24 +1,34 @@
-import type { ScenarioItem } from "../types/api";
+import type { ScenarioItem, TimeSettings } from "../types/api";
+import { TimeSettingsPopover } from "./TimeSettingsPopover";
 
 export interface TopBarProps {
   scenarios: ScenarioItem[];
   currentScenarioId: string;
   loading: boolean;
   onScenarioChange: (scenarioId: string) => void;
+  timeSettings?: TimeSettings;
+  onApplyTimeSettings?: (next: TimeSettings) => void;
+  tutorEnabled?: boolean;
+  onToggleTutor?: () => void;
+  onOpenGlossary?: () => void;
 }
 
-const PLANNED_ACTIONS = [
-  { id: "time-settings", label: "시간 설정" },
-  { id: "tutor-lecture", label: "튜터 해설" },
-  { id: "glossary-search", label: "용어 검색" },
-  { id: "export", label: "내보내기" },
-] as const;
+const DEFAULT_TIME_SETTINGS: TimeSettings = {
+  log_tz: "Asia/Seoul",
+  sshd_year: null,
+  window_seconds: 5,
+};
 
 export function TopBar({
   scenarios,
   currentScenarioId,
   loading,
   onScenarioChange,
+  timeSettings = DEFAULT_TIME_SETTINGS,
+  onApplyTimeSettings,
+  tutorEnabled = true,
+  onToggleTutor,
+  onOpenGlossary,
 }: TopBarProps) {
   const hasCurrentOption = scenarios.some((s) => s.id === currentScenarioId);
 
@@ -53,19 +63,42 @@ export function TopBar({
         </label>
       </div>
 
-      <nav className="topbar__actions" aria-label="예정된 콘솔 기능">
-        {PLANNED_ACTIONS.map((action) => (
-          <button
-            key={action.id}
-            type="button"
-            className="topbar__stub-btn"
-            disabled
-            aria-disabled="true"
-            title="PR 3~4에서 제공 예정"
-          >
-            {action.label}
-          </button>
-        ))}
+      <nav className="topbar__actions" aria-label="콘솔 기능">
+        <TimeSettingsPopover
+          settings={timeSettings}
+          disabled={loading}
+          onApply={(next) => onApplyTimeSettings?.(next)}
+        />
+
+        <button
+          type="button"
+          className={`topbar__btn${tutorEnabled ? " topbar__btn--active" : ""}`}
+          aria-pressed={tutorEnabled}
+          onClick={onToggleTutor}
+        >
+          <span>튜터 해설</span>
+          <span className="topbar__badge mono">{tutorEnabled ? "ON" : "OFF"}</span>
+        </button>
+
+        <button
+          type="button"
+          className="topbar__btn"
+          aria-label="용어 검색 (Cmd+K)"
+          onClick={onOpenGlossary}
+        >
+          <span>용어 검색</span>
+          <kbd className="topbar__kbd mono">Cmd+K</kbd>
+        </button>
+
+        <button
+          type="button"
+          className="topbar__stub-btn"
+          disabled
+          aria-disabled="true"
+          title="PR 4에서 제공 예정"
+        >
+          내보내기
+        </button>
       </nav>
     </header>
   );
