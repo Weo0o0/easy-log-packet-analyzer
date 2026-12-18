@@ -1,0 +1,296 @@
+import { useEffect, useMemo, useState } from "react";
+import type { CSSProperties } from "react";
+import type {
+  ConversationItem,
+  MainViewProps,
+  SegmentKind,
+  UnifiedEvent,
+} from "../types/api";
+import { EventTable } from "./EventTable";
+import { TimelineBar, buildTimelineBuckets } from "./TimelineBar";
+
+const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+const SEGMENTS: ReadonlyArray<{ id: SegmentKind; label: string }> = [
+  { id: "all", label: "전체" },
+  { id: "log", label: "로그" },
+  { id: "packet", label: "패킷" },
+  { id: "conversation", label: "대화" },
+];
+
+function matchesEvent(ev: UnifiedEvent, needle: string): boolean {
+  if (!needle) return true;
+  const { record, when } = ev;
+  if (
+    record.raw.toLowerCase().includes(needle) ||
+    record.kind.toLowerCase().includes(needle) ||
+    record.source.toLowerCase().includes(needle) ||
+    record.record_id.toLowerCase().includes(needle) ||
+    (when !== null && when.toLowerCase().includes(needle))
+  ) {
+    return true;
+  }
+  for (const [key, value] of Object.entries(record.fields)) {
+    if (!value) continue;
+    const lowerVal = value.toLowerCase();
+    if (lowerVal.includes(needle) || `${key.toLowerCase()}=${lowerVal}`.includes(needle)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function matchesConversation(conv: ConversationItem, needle: string): boolean {
+  if (!needle) return true;
+  return (
+    conv.protocol.toLowerCase().includes(needle) ||
+    conv.service.toLowerCase().includes(needle) ||
+    conv.a.toLowerCase().includes(needle) ||
+    conv.b.toLowerCase().includes(needle) ||
+    conv.state.toLowerCase().includes(needle) ||
+    conv.history.toLowerCase().includes(needle) ||
+    conv.uid.toLowerCase().includes(needle)
+  );
+}
+
+const rootStyle: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  height: "100%",
+  minHeight: 0,
+  display: "flex",
+  flexDirection: "column",
+  gap: "8px",
+  overflow: "hidden",
+  color: "#e5e7eb",
+  wordBreak: "keep-all",
+};
+
+const toolbarStyle: CSSProperties = {
+  flexShrink: 0,
+  display: "flex",
+  alignItems: "center",
+  gap: "8px",
+  flexWrap: "wrap",
+  padding: "8px 10px",
+  backgroundColor: "#161a20",
+  border: "1px solid #2a303a",
+  borderRadius: "6px",
+};
+
+const searchInputStyle: CSSProperties = {
+  flex: "1 1 200px",
+  minWidth: "160px",
+  height: "30px",
+  padding: "0 10px",
+  fontSize: "12px",
+  color: "#e5e7eb",
+  backgroundColor: "#0f1115",
+  border: "1px solid #2a303a",
+  borderRadius: "6px",
+  boxSizing: "border-box",
+};
+
+const chipsWrapStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: "6px",
+  flexWrap: "wrap",
+};
+
+const segmentGroupStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "2px",
+  padding: "2px",
+  backgroundColor: "#0f1115",
+  border: "1px solid #2a303a",
+  borderRadius: "6px",
+  flexShrink: 0,
+};
+
+const summaryStripStyle: CSSProperties = {
+  flexShrink: 0,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: "8px",
+  padding: "0 2px",
+  fontSize: "11px",
+  color: "#9ca3af",
+};
+
+export function MainView({
+  events,
+  conversations,
+  segment,
+  onSegmentChange,
+  searchQuery,
+  onSearchChange,
+  activeChips,
+  onRemoveChip,
+  selectedRecordId,
+  onSelectRecord,
+  selectedAlert,
+}: MainViewProps) {
+  const [selectedBucketIndex, setSelectedBucketIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedBucketIndex(null);
+  }, [segment, searchQuery]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const segmentFilteredEvents = useMemo(() => {
+    const bySegment =
+      segment === "log"
+        ? events.filter((ev) => ev.record.source === "log")
+        : segment === "packet"
+          ? events.filter((ev) => ev.record.source === "packet")
+          : events;
+
+    if (!normalizedQuery) return bySegment;
+    return bySegment.filter((ev) => matchesEvent(ev, normalizedQuery));
+  }, [events, segment, normalizedQuery]);
+
+  const buckets = useMemo(
+    () => buildTimelineBuckets(segmentFilteredEvents),
+    [segmentFilteredEvents],
+  );
+
+  const effectiveBucketIndex =
+    selectedBucketIndex !== null &&
+    selectedBucketIndex >= 0 &&
+    selectedBucketIndex < buckets.length &&
+    buckets[selectedBucketIndex].count > 0
+      ? selectedBucketIndex
+      : null;
+
+  const visibleEvents = useMemo(() => {
+    if (effectiveBucketIndex === null) return segmentFilteredEvents;
+    return buckets[effectiveBucketIndex].events;
+  }, [buckets, effectiveBucketIndex, segmentFilteredEvents]);
+
+  const visibleConversations = useMemo(() => {
+    if (!normalizedQuery) return conversations;
+    return conversations.filter((conv) => matchesConversation(conv, normalizedQuery));
+  }, [conversations, normalizedQuery]);
+
+  const displayedCount =
+    segment === "conversation" ? visibleConversations.length : visibleEvents.length;
+
+  return (
+    <section className="main-view" aria-label="통합 이벤트 분석" style={rootStyle}>
+      <div className="main-toolbar" style={toolbarStyle}>
+        <input
+          type="search"
+          className="search-input"
+          value={searchQuery}
+          onChange={(e) => onSearchChange(e.target.value)}
+          placeholder="IP, 계정, 키워드 검색..."
+          aria-label="이벤트 검색"
+          style={searchInputStyle}
+        />
+
+        {activeChips.length > 0 && (
+          <div className="active-chips" aria-label="활성 필터" style={chipsWrapStyle}>
+            {activeChips.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                className="filter-chip monospace"
+                onClick={() => onRemoveChip(chip)}
+                aria-label={`필터 ${chip} 제거`}
+                title={`클릭하여 필터 제거: ${chip}`}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  height: "26px",
+                  padding: "0 8px",
+                  fontSize: "11px",
+                  fontFamily: MONO_FONT,
+                  color: "#e5e7eb",
+                  backgroundColor: "#1c2129",
+                  border: "1px solid #3b82f6",
+                  borderRadius: "6px",
+                  cursor: "pointer",
+                }}
+              >
+                <span>{chip}</span>
+                <span aria-hidden="true" style={{ color: "#9ca3af" }}>
+                  x
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div role="group" aria-label="이벤트 구분" style={segmentGroupStyle}>
+          {SEGMENTS.map((item) => {
+            const isActive = segment === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`segment-btn${isActive ? " is-active" : ""}`}
+                aria-pressed={isActive}
+                onClick={() => onSegmentChange(item.id)}
+                style={{
+                  height: "26px",
+                  padding: "0 10px",
+                  fontSize: "12px",
+                  fontWeight: isActive ? 600 : 400,
+                  color: isActive ? "#ffffff" : "#9ca3af",
+                  backgroundColor: isActive ? "#3b82f6" : "transparent",
+                  border: "1px solid transparent",
+                  borderRadius: "4px",
+                  cursor: "pointer",
+                }}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <TimelineBar
+        events={segmentFilteredEvents}
+        selectedBucketIndex={effectiveBucketIndex}
+        onSelectBucket={setSelectedBucketIndex}
+      />
+
+      <div style={summaryStripStyle}>
+        <span>
+          {segment === "conversation"
+            ? `대화 ${displayedCount}건`
+            : `이벤트 ${displayedCount}건`}
+        </span>
+        {selectedAlert && (
+          <span
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              color: "#9ca3af",
+            }}
+            title={selectedAlert.msg}
+          >
+            근거 강조: {selectedAlert.msg} ({selectedAlert.evidence.length}건)
+          </span>
+        )}
+      </div>
+
+      <EventTable
+        events={visibleEvents}
+        conversations={visibleConversations}
+        segment={segment}
+        selectedRecordId={selectedRecordId}
+        onSelectRecord={onSelectRecord}
+      />
+    </section>
+  );
+}
+
+export default MainView;
