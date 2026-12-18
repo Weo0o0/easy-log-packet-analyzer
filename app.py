@@ -50,6 +50,11 @@ from elpa.layer_help import (
 )
 from elpa.dissector import render_dissector_html
 from elpa.learning import load_learning
+from elpa.lecture import (
+    build_incident_lecture,
+    render_lecture_empty_html,
+    render_lecture_step_html,
+)
 from elpa.notes import StudyNote, render_note
 from elpa.tooltip import annotate_terms, load_glossary, render_term, tooltip_css
 
@@ -488,6 +493,64 @@ def _render_filter_commands(
         st.code(command or "번역 없음")
 
 
+def _move_lecture_step(state_key: str, delta: int, last_index: int) -> None:
+    raw = st.session_state.get(state_key, 0)
+    current = raw if isinstance(raw, int) and not isinstance(raw, bool) else 0
+    st.session_state[state_key] = max(0, min(last_index, current + delta))
+
+
+def _render_alert_lecture(
+    alert,
+    records,
+    *,
+    rule,
+    packet_records,
+    log_kind: str,
+    settings: TimeSettings,
+    scope: str,
+    index: int,
+) -> None:
+    st.divider()
+    st.markdown("**사건 흐름 강의 (참조 추적)**")
+    steps = build_incident_lecture(
+        alert,
+        records,
+        rule=rule,
+        packet_records=packet_records,
+        log_kind=log_kind,
+        settings=settings,
+    )
+    if not steps:
+        st.markdown(render_lecture_empty_html(), unsafe_allow_html=True)
+        return
+    state_key = f"lecture_step_{scope}_{index}"
+    last_index = len(steps) - 1
+    raw = st.session_state.get(state_key, 0)
+    step_index = max(
+        0,
+        min(last_index, raw if isinstance(raw, int) and not isinstance(raw, bool) else 0),
+    )
+    st.session_state[state_key] = step_index
+    step = steps[step_index]
+    st.markdown(render_lecture_step_html(step, total=len(steps)), unsafe_allow_html=True)
+    prev_col, step_col, next_col = st.columns([1, 1, 1])
+    prev_col.button(
+        "◀ 이전",
+        key=f"{scope}_alert_lecture_prev_{index}",
+        disabled=step_index == 0,
+        on_click=_move_lecture_step,
+        args=(state_key, -1, last_index),
+    )
+    step_col.caption(f"STEP {step.index}/{len(steps)}")
+    next_col.button(
+        "다음 ▶",
+        key=f"{scope}_alert_lecture_next_{index}",
+        disabled=step_index >= last_index,
+        on_click=_move_lecture_step,
+        args=(state_key, 1, last_index),
+    )
+
+
 def _render_alerts(
     records,
     target: str,
@@ -497,6 +560,7 @@ def _render_alerts(
     unparsed: int = 0,
     hint_items=None,
     hint_target: str | None = None,
+    packet_records=None,
 ) -> set[int]:
     rules, rule_notices = load_rules()
     hints, hint_notices = load_hints()
@@ -562,6 +626,16 @@ def _render_alerts(
                 with st.expander("Suricata 룰 예시 (참고용, 실행 안 함)", expanded=False):
                     st.caption("Suricata 룰 예시 (참고용, 실행 안 함)")
                     st.code(rule.suricata_example)
+            _render_alert_lecture(
+                alert,
+                records,
+                rule=rule,
+                packet_records=None if target == "pcap" else packet_records,
+                log_kind=target,
+                settings=settings,
+                scope=scope,
+                index=index,
+            )
     matched_hints = compute_hints(
         hint_items if hint_items is not None else records, hints, hint_target or target
     )
@@ -697,6 +771,8 @@ def _subtab(name: str, labels: list[str]):
 
 def _clear_upload_links():
     for key in ("time_center", "time_link_from", "prev_log_rows", "prev_packet_rows", "step7_conversation_highlights", "step7_log_highlights", "step7_packet_highlights", "note_alerts", "note_alert_keys"):
+        st.session_state.pop(key, None)
+    for key in [k for k in st.session_state if k.startswith("lecture_step_")]:
         st.session_state.pop(key, None)
     if "note_log" in st.session_state:
         st.session_state["note_log"] = [entry for entry in st.session_state["note_log"] if entry[0] != "filter"]
@@ -888,7 +964,7 @@ with analysis_tab:
         with subtabs[active]:
             if active == 0:
                 if log_result:
-                    st.session_state["step7_log_highlights"] = _render_alerts(log_records, log_kind, time_settings, scope="log", unparsed=log_result.unparsed)
+                    st.session_state["step7_log_highlights"] = _render_alerts(log_records, log_kind, time_settings, scope="log", unparsed=log_result.unparsed, packet_records=packet_records)
                     _show_parse_notices(log_result)
                     _show_unparsed(log_result)
                     if not log_records and log_result.unparsed:
