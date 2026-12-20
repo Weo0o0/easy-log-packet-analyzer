@@ -7,7 +7,11 @@ import type {
   UnifiedEvent,
 } from "../types/api";
 import { EventTable } from "./EventTable";
+import { trafficView } from "../utils/traffic";
+import { EvidenceGroupList } from "./EvidenceGroupList";
 import { EvidenceNavBar } from "./EvidenceNavBar";
+import { FlowView } from "./FlowView";
+import { Heatmap, type HeatmapFilter } from "./Heatmap";
 import { TimelineBar, buildTimelineBuckets } from "./TimelineBar";
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
@@ -130,6 +134,13 @@ const summaryStripStyle: CSSProperties = {
   color: "#9ca3af",
 };
 
+function srcOf(ev: UnifiedEvent): string {
+  return trafficView(ev.record).srcIp;
+}
+function dstOf(ev: UnifiedEvent): string {
+  return trafficView(ev.record).dstLabel;
+}
+
 export function MainView({
   events,
   conversations,
@@ -147,14 +158,21 @@ export function MainView({
   evidenceLoading = false,
   onEvidencePrev,
   onEvidenceNext,
+  onEvidenceJump,
   highlightedRecordId = null,
   scrollRequestKey = 0,
   glossary = {},
+  timeZone,
 }: MainViewProps) {
   const [selectedBucketIndex, setSelectedBucketIndex] = useState<number | null>(null);
+  const [heatmapFilter, setHeatmapFilter] = useState<HeatmapFilter | null>(null);
 
   useEffect(() => {
     setSelectedBucketIndex(null);
+  }, [segment, searchQuery]);
+
+  useEffect(() => {
+    setHeatmapFilter(null);
   }, [segment, searchQuery]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -184,10 +202,17 @@ export function MainView({
       ? selectedBucketIndex
       : null;
 
-  const visibleEvents = useMemo(() => {
+  const bucketFilteredEvents = useMemo(() => {
     if (effectiveBucketIndex === null) return segmentFilteredEvents;
     return buckets[effectiveBucketIndex].events;
   }, [buckets, effectiveBucketIndex, segmentFilteredEvents]);
+
+  const visibleEvents = useMemo(() => {
+    if (!heatmapFilter) return bucketFilteredEvents;
+    return bucketFilteredEvents.filter(
+      (ev) => srcOf(ev) === heatmapFilter.srcIp && dstOf(ev) === heatmapFilter.dstLabel,
+    );
+  }, [bucketFilteredEvents, heatmapFilter]);
 
   const visibleConversations = useMemo(() => {
     const chipTokens = activeChips
@@ -209,6 +234,18 @@ export function MainView({
 
   const displayedCount =
     segment === "conversation" ? visibleConversations.length : visibleEvents.length;
+
+  const recordsByNumber = useMemo(() => {
+    const map = new Map<number, UnifiedEvent["record"]>();
+    for (const ev of events) map.set(ev.record.line_number, ev.record);
+    return map;
+  }, [events]);
+
+  const selectedRecordForFlow =
+    (selectedRecordId
+      ? events.find((ev) => ev.record.record_id === selectedRecordId)?.record ?? null
+      : null)
+    ?? (evidenceSteps.length > 0 ? recordsByNumber.get(evidenceSteps[Math.max(0, Math.min(evidenceIndex, evidenceSteps.length - 1))].number) ?? null : null);
 
   return (
     <section className="main-view" aria-label="통합 이벤트 분석" style={rootStyle}>
@@ -232,7 +269,6 @@ export function MainView({
                 className="filter-chip monospace"
                 onClick={() => onRemoveChip(chip)}
                 aria-label={`필터 ${chip} 제거`}
-                title={`클릭하여 필터 제거: ${chip}`}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -290,6 +326,14 @@ export function MainView({
         events={segmentFilteredEvents}
         selectedBucketIndex={effectiveBucketIndex}
         onSelectBucket={setSelectedBucketIndex}
+        timeZone={timeZone}
+      />
+
+      <Heatmap
+        events={bucketFilteredEvents}
+        timeZone={timeZone}
+        filter={heatmapFilter}
+        onFilterChange={setHeatmapFilter}
       />
 
       <div style={summaryStripStyle}>
@@ -306,7 +350,6 @@ export function MainView({
               whiteSpace: "nowrap",
               color: "#9ca3af",
             }}
-            title={selectedAlert.msg}
           >
             근거 강조: {selectedAlert.msg} ({selectedAlert.evidence.length}건)
           </span>
@@ -314,14 +357,25 @@ export function MainView({
       </div>
 
       {selectedAlert && (
-        <EvidenceNavBar
-          alert={selectedAlert}
-          steps={evidenceSteps}
-          currentIndex={evidenceIndex}
-          loading={evidenceLoading}
-          onPrev={() => onEvidencePrev?.()}
-          onNext={() => onEvidenceNext?.()}
-        />
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", flexShrink: 0 }}>
+          <EvidenceNavBar
+            alert={selectedAlert}
+            steps={evidenceSteps}
+            currentIndex={evidenceIndex}
+            loading={evidenceLoading}
+            onPrev={() => onEvidencePrev?.()}
+            onNext={() => onEvidenceNext?.()}
+            timeZone={timeZone}
+          />
+          <EvidenceGroupList
+            steps={evidenceSteps}
+            recordsByNumber={recordsByNumber}
+            currentIndex={evidenceIndex}
+            onSelectIndex={(idx) => onEvidenceJump?.(idx)}
+            timeZone={timeZone}
+          />
+          <FlowView alert={selectedAlert} selectedRecord={selectedRecordForFlow} />
+        </div>
       )}
 
       <EventTable
@@ -333,6 +387,7 @@ export function MainView({
         highlightedRecordId={highlightedRecordId}
         scrollRequestKey={scrollRequestKey}
         glossary={glossary}
+        timeZone={timeZone}
       />
     </section>
   );

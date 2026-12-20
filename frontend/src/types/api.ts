@@ -224,15 +224,18 @@ export interface MainViewProps {
   evidenceLoading?: boolean;
   onEvidencePrev?: () => void;
   onEvidenceNext?: () => void;
+  onEvidenceJump?: (index: number) => void;
   highlightedRecordId?: string | null;
   scrollRequestKey?: number;
   glossary?: GlossaryMap;
+  timeZone: string;
 }
 
 export interface TimelineBarProps {
   events: UnifiedEvent[];
   selectedBucketIndex: number | null;
   onSelectBucket: (index: number | null) => void;
+  timeZone: string;
 }
 
 export interface EventTableProps {
@@ -244,6 +247,7 @@ export interface EventTableProps {
   highlightedRecordId?: string | null;
   scrollRequestKey?: number;
   glossary?: GlossaryMap;
+  timeZone: string;
 }
 
 export interface InspectorProps {

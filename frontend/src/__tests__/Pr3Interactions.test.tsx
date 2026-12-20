@@ -390,7 +390,7 @@ describe("PR 3 interactions", () => {
 
     // 2) ±5초 주변 보기
     await user.click(pivotButtons[1]);
-    expect(await screen.findByText("±5초 @ 10:00:00")).toBeInTheDocument();
+    expect(await screen.findByText("±5초 @ 19:00:00")).toBeInTheDocument();
     expect(
       within(screen.getByRole("table")).queryByText(/Accepted password for root/),
     ).not.toBeInTheDocument();

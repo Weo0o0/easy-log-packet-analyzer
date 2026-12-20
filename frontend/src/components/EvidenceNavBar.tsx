@@ -1,4 +1,5 @@
 import type { AlertItem, EvidenceStep } from "../types/api";
+import { formatClockInZone } from "../utils/time";
 
 export interface EvidenceNavBarProps {
   alert: AlertItem;
@@ -7,6 +8,7 @@ export interface EvidenceNavBarProps {
   loading?: boolean;
   onPrev: () => void;
   onNext: () => void;
+  timeZone: string;
 }
 
 export function EvidenceNavBar({
@@ -16,6 +18,7 @@ export function EvidenceNavBar({
   loading = false,
   onPrev,
   onNext,
+  timeZone,
 }: EvidenceNavBarProps) {
   const total = steps.length;
   const clampedIndex =
@@ -26,12 +29,24 @@ export function EvidenceNavBar({
   const canPrev = total > 1 && clampedIndex > 0;
   const canNext = total > 1 && clampedIndex < total - 1;
 
+  const whenText = currentStep
+    ? (() => {
+        if (currentStep.when) {
+          const ms = Date.parse(currentStep.when);
+          if (Number.isFinite(ms)) return formatClockInZone(ms, timeZone);
+          const m = /T(\d{2}:\d{2}:\d{2})/.exec(currentStep.when);
+          if (m) return m[1];
+        }
+        if (currentStep.when_text && currentStep.when_text !== "시각 정보 없음") {
+          const ms = Date.parse(currentStep.when_text);
+          if (Number.isFinite(ms)) return formatClockInZone(ms, timeZone);
+          return currentStep.when_text;
+        }
+        return "";
+      })()
+    : "";
   const summaryText = currentStep
-    ? `#${currentStep.number}${
-        currentStep.when_text && currentStep.when_text !== "시각 정보 없음"
-          ? ` · ${currentStep.when_text}`
-          : ""
-      } · ${currentStep.explanation || alert.msg}`
+    ? `#${currentStep.number}${whenText ? ` · ${whenText}` : ""} · ${currentStep.explanation || alert.msg}`
     : alert.msg;
 
   return (
@@ -65,7 +80,7 @@ export function EvidenceNavBar({
         </button>
       </div>
 
-      <span className="evidence-nav-bar__summary" title={summaryText}>
+      <span className="evidence-nav-bar__summary">
         {summaryText}
       </span>
 
