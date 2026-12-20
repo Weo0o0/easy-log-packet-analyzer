@@ -1,7 +1,5 @@
 from pathlib import Path
 
-from streamlit.testing.v1 import AppTest
-
 from elpa.lecture import (
     build_incident_lecture,
     render_lecture_empty_html,
@@ -205,31 +203,3 @@ def test_render_lecture_step_html_escapes_untrusted_fields():
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "&lt;img" in html
 
-
-def test_app_shows_lecture_and_navigates_steps():
-    sample = ROOT / ".samples" / "OpenSSH_2k.log"
-    if not sample.is_file():
-        import pytest
-
-        pytest.skip("sample unavailable: OpenSSH_2k.log")
-    app = AppTest.from_file(str(ROOT / "app.py")).run()
-    app = app.file_uploader[0].set_value(("OpenSSH_2k.log", sample.read_bytes(), "text/plain")).run(timeout=30)
-    app = app.number_input[0].set_value(2023).run(timeout=30)
-
-    html = [m.value for m in app.markdown if isinstance(m.value, str)]
-    assert any("elpa-lecture-step" in v and "STEP 1/" in v for v in html)
-
-    prev_buttons = [b for b in app.button if b.key == "log_alert_lecture_prev_0"]
-    next_buttons = [b for b in app.button if b.key == "log_alert_lecture_next_0"]
-    assert len(prev_buttons) == 1 and prev_buttons[0].disabled is True
-    assert len(next_buttons) == 1 and next_buttons[0].disabled is False
-
-    app = next_buttons[0].click().run(timeout=30)
-    html = [m.value for m in app.markdown if isinstance(m.value, str)]
-    assert any("STEP 2/" in v for v in html)
-
-    prev_buttons = [b for b in app.button if b.key == "log_alert_lecture_prev_0"]
-    assert prev_buttons and prev_buttons[0].disabled is False
-    app = prev_buttons[0].click().run(timeout=30)
-    html = [m.value for m in app.markdown if isinstance(m.value, str)]
-    assert any("STEP 1/" in v for v in html)

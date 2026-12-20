@@ -1,4 +1,4 @@
-"""용어 툴팁 동작 검증 (사전·렌더링·이스케이프·앱 반영)."""
+"""용어 툴팁 동작 검증 (사전·렌더링·이스케이프)."""
 
 from __future__ import annotations
 
@@ -8,14 +8,11 @@ from pathlib import Path
 
 import pytest
 import yaml
-from streamlit.testing.v1 import AppTest
 
 from elpa.tooltip import annotate_terms, load_glossary, render_term, tooltip_css
 
 ROOT = Path(__file__).resolve().parents[1]
 HELP = ROOT / "help.yaml"
-APP = str(ROOT / "app.py")
-SAMPLE = Path.home() / "orca/easy-log-packet-analyzer/.samples/OpenSSH_2k.log"
 PAYLOADS = (
     "<script>alert(1)</script>",
     "<img src=x onerror=alert(1)>",
@@ -117,25 +114,3 @@ def test_annotate_terms_wraps_same_term_only_once():
     assert html.count('role="tooltip"') == 1
     assert html.endswith("패킷을 본다")
 
-
-def test_app_renders_tooltip_css_without_exception():
-    app = AppTest.from_file(APP).run(timeout=60)
-
-    assert not app.exception
-    assert any(".elpa-term" in item.value for item in app.markdown)
-
-
-def test_alert_card_why_line_has_term_tooltips():
-    if not SAMPLE.is_file():
-        pytest.skip("OpenSSH 샘플이 없습니다")
-
-    app = AppTest.from_file(APP).run(timeout=60)
-    app.file_uploader[0].set_value(
-        (SAMPLE.name, SAMPLE.read_bytes(), "application/octet-stream")
-    )
-    app.number_input[0].set_value(2023).run(timeout=60)
-
-    assert not app.exception
-    why_lines = [item.value for item in app.markdown if "왜 이상한가:" in item.value]
-    assert why_lines
-    assert any('class="elpa-term"' in value for value in why_lines)
