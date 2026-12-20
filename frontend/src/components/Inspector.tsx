@@ -255,11 +255,6 @@ export function Inspector({
                   type="button"
                   className="pivot-btn"
                   disabled={!pivotIp}
-                  title={
-                    pivotIp
-                      ? `${pivotIp}만 보기`
-                      : "선택한 행에 출발지 IP가 없습니다"
-                  }
                   onClick={() => {
                     if (pivotIp) onPivotIp?.(pivotIp);
                   }}
@@ -270,11 +265,6 @@ export function Inspector({
                   type="button"
                   className="pivot-btn mono"
                   disabled={!canPivotWindow}
-                  title={
-                    canPivotWindow
-                      ? `선택 행 시각 기준 ±${windowSeconds}초 범위 보기`
-                      : "선택한 행에 시각 정보가 없습니다"
-                  }
                   onClick={() => {
                     if (selectedEvent && selectedEvent.timestampMs !== null) {
                       onPivotWindow?.(selectedEvent);
@@ -287,11 +277,6 @@ export function Inspector({
                   type="button"
                   className="pivot-btn"
                   disabled={!followupIp}
-                  title={
-                    followupIp
-                      ? `${followupIp}의 후속 성공·응답 확인`
-                      : "출발지 IP가 없어 후속 성공을 확인할 수 없습니다"
-                  }
                   onClick={() => onPivotFollowup?.(selectedRecord)}
                 >
                   후속 성공 확인

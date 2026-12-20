@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { CSSProperties } from "react";
 import type { TimelineBarProps, UnifiedEvent } from "../types/api";
+import { formatClockInZone } from "../utils/time";
 
 const MAX_BUCKETS = 20;
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
@@ -65,15 +66,6 @@ export function buildTimelineBuckets(events: UnifiedEvent[]): TimelineBucket[] {
   return buckets;
 }
 
-function formatClock(ms: number): string {
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return "-";
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
-}
-
 const containerStyle: CSSProperties = {
   height: "72px",
   minHeight: "72px",
@@ -133,6 +125,7 @@ export function TimelineBar({
   events,
   selectedBucketIndex,
   onSelectBucket,
+  timeZone,
 }: TimelineBarProps) {
   const buckets = useMemo(() => buildTimelineBuckets(events), [events]);
 
@@ -158,8 +151,8 @@ export function TimelineBar({
           <span style={{ color: "#e5e7eb", fontWeight: 600 }}>시간축 분포</span>
           {buckets.length > 0 && (
             <span className="monospace" style={{ fontFamily: MONO_FONT, color: "#9ca3af" }}>
-              {formatClock(buckets[0].startMs)} ~{" "}
-              {formatClock(buckets[buckets.length - 1].endMs)}
+              {formatClockInZone(buckets[0].startMs, timeZone)} ~{" "}
+              {formatClockInZone(buckets[buckets.length - 1].endMs, timeZone)}
             </span>
           )}
           {selectedBucket && (
@@ -226,7 +219,7 @@ export function TimelineBar({
                 ? "#3b82f6"
                 : "#4b5563";
 
-            const label = `구간 ${bucket.index + 1} (${formatClock(bucket.startMs)}~${formatClock(bucket.endMs)}): ${bucket.count}건${bucket.hasEvidence ? ", 경고 근거 포함" : ""}`;
+            const label = `구간 ${bucket.index + 1} (${formatClockInZone(bucket.startMs, timeZone)}~${formatClockInZone(bucket.endMs, timeZone)}): ${bucket.count}건${bucket.hasEvidence ? ", 경고 근거 포함" : ""}`;
 
             return (
               <button
@@ -236,7 +229,6 @@ export function TimelineBar({
                 disabled={isEmpty}
                 aria-pressed={isSelected}
                 aria-label={label}
-                title={label}
                 onClick={() => onSelectBucket(isSelected ? null : bucket.index)}
                 style={{
                   flex: 1,

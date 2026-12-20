@@ -1,16 +1,10 @@
 import { useEffect, useRef } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import type { EventTableProps, RecordItem } from "../types/api";
+import { formatWhenInZone } from "../utils/time";
 import { GlossaryTooltip } from "./GlossaryTooltip";
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
-
-function formatWhen(when: string | null): string {
-  if (!when) return "-";
-  const match = /T(\d{2}:\d{2}:\d{2})/.exec(when);
-  if (match) return match[1];
-  return when;
-}
 
 function summarizeRecord(record: RecordItem): { text: string; mono: boolean } {
   const f = record.fields;
@@ -132,6 +126,7 @@ export function EventTable({
   highlightedRecordId = null,
   scrollRequestKey = 0,
   glossary = {},
+  timeZone,
 }: EventTableProps) {
   const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
 
@@ -208,7 +203,6 @@ export function EventTable({
                 <tr key={conv.uid} className="conversation-row">
                   <td
                     style={{ ...tdStyle, overflow: "visible" }}
-                    title={conv.service || conv.protocol}
                   >
                     <GlossaryTooltip text={conv.protocol} glossary={glossary} mono />
                     {conv.service && conv.service !== conv.protocol ? (
@@ -222,14 +216,12 @@ export function EventTable({
                   <td
                     className="monospace"
                     style={{ ...tdStyle, fontFamily: MONO_FONT }}
-                    title={conv.a}
                   >
                     {conv.a}
                   </td>
                   <td
                     className="monospace"
                     style={{ ...tdStyle, fontFamily: MONO_FONT }}
-                    title={conv.b}
                   >
                     {conv.b}
                   </td>
@@ -346,7 +338,6 @@ export function EventTable({
                 >
                   <td
                     className="monospace"
-                    title={ev.when ?? undefined}
                     style={{
                       ...tdStyle,
                       fontFamily: MONO_FONT,
@@ -358,7 +349,7 @@ export function EventTable({
                           : "2px solid transparent",
                     }}
                   >
-                    {formatWhen(ev.when)}
+                    {formatWhenInZone(ev.when, timeZone)}
                   </td>
                   <td style={tdStyle}>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
@@ -383,7 +374,7 @@ export function EventTable({
                       )}
                     </span>
                   </td>
-                  <td style={{ ...tdStyle, overflow: "visible" }} title={ev.record.kind}>
+                  <td style={{ ...tdStyle, overflow: "visible" }}>
                     {ev.record.kind ? (
                       <GlossaryTooltip text={ev.record.kind} glossary={glossary} />
                     ) : (
@@ -392,7 +383,6 @@ export function EventTable({
                   </td>
                   <td
                     className={summary.mono ? "monospace" : undefined}
-                    title={summary.text}
                     style={{
                       ...tdStyle,
                       fontFamily: summary.mono ? MONO_FONT : undefined,
@@ -402,7 +392,6 @@ export function EventTable({
                   </td>
                   <td
                     className="monospace"
-                    title={ev.record.raw}
                     style={{
                       ...tdStyle,
                       fontFamily: MONO_FONT,

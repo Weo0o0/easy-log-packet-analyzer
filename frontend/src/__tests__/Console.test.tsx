@@ -416,7 +416,7 @@ describe("Console API integration tests", () => {
 
     const { container } = render(<App />);
 
-    expect(await screen.findByText("후속 성공 없음")).toBeInTheDocument();
+    expect((await screen.findAllByText("후속 성공 없음")).length).toBeGreaterThan(0);
     expect(screen.getByText("침해 의심 (성공 확인)")).toBeInTheDocument();
     expect(screen.getByText("추가 확인 필요")).toBeInTheDocument();
 

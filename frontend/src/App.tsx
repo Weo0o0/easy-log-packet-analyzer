@@ -9,6 +9,7 @@ import {
   fetchScenarios,
   type DissectRequest,
 } from "./api/client";
+import { formatClockInZone } from "./utils/time";
 import GlossaryDrawer from "./components/GlossaryDrawer";
 import Inspector from "./components/Inspector";
 import LeftRail from "./components/LeftRail";
@@ -170,15 +171,19 @@ function findInitialRecord(
 function buildFallbackEvidenceSteps(
   alert: AlertItem,
   records: RecordItem[],
+  timeline: AnalyzeResponse["timeline"] = [],
 ): EvidenceStep[] {
   const total = alert.evidence.length;
+  const whenByKey = new Map<string, string | null>();
+  for (const p of timeline) whenByKey.set(`${p.source}:${p.number}`, p.when);
   return alert.evidence.map((num, idx) => {
     const rec = findRecordForEvidenceNumber(records, num, alert);
+    const when = rec ? (whenByKey.get(`${rec.source}:${rec.line_number}`) ?? null) : null;
     return {
       index: idx + 1,
       total,
-      when: null,
-      when_text: "시각 정보 없음",
+      when,
+      when_text: when ? when : "시각 정보 없음",
       number: num,
       summary: rec ? `#${num} ${rec.raw}` : `#${num}`,
       explanation: `${idx + 1}번째 근거(${total}개 중)`,
@@ -304,28 +309,23 @@ function matchesFilterToken(
   return false;
 }
 
-function formatClockLabel(when: string | null, ms: number): string {
+function formatClockLabel(when: string | null, ms: number, timeZone: string): string {
   if (when) {
+    const parsed = Date.parse(when);
+    if (Number.isFinite(parsed)) return formatClockInZone(parsed, timeZone);
     const match = /T(\d{2}:\d{2}:\d{2})/.exec(when);
     if (match) return match[1];
   }
-  const d = new Date(ms);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
+  return formatClockInZone(ms, timeZone);
 }
+
 
 function endpointIp(endpoint: string): string {
   const ep = endpoint.trim();
   if (!ep) return "";
-  if (ep.startsWith("[") && ep.includes("]:")) {
-    return ep.slice(1, ep.indexOf("]:"));
-  }
-  const lastColon = ep.lastIndexOf(":");
-  if (lastColon > 0 && ep.indexOf(":") === lastColon) {
-    return ep.slice(0, lastColon);
-  }
+  if (ep.startsWith("[") && ep.includes("]:")) return ep.slice(1, ep.indexOf("]:"));
+  const i = ep.lastIndexOf(":");
+  if (i > 0 && ep.indexOf(":") === i) return ep.slice(0, i);
   return ep;
 }
 
@@ -459,6 +459,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
       scenarioId: string | null,
       records: RecordItem[],
       currentRecordId: string | null,
+      timeline: AnalyzeResponse["timeline"] = [],
     ) => {
       evidenceAbortRef.current?.abort();
 
@@ -469,7 +470,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
         return;
       }
 
-      const fallbackSteps = buildFallbackEvidenceSteps(alert, records);
+      const fallbackSteps = buildFallbackEvidenceSteps(alert, records, timeline);
       setEvidenceSteps(fallbackSteps);
       setEvidenceIndex(0);
 
@@ -577,6 +578,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
           resolvedScenarioId,
           data.records,
           initialRecord?.record_id ?? null,
+          data.timeline,
         );
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error)) return;
@@ -737,6 +739,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
         activeScenarioId,
         analysis.records,
         targetRecord?.record_id ?? null,
+        analysis.timeline,
       );
     },
     [activeScenarioId, analysis, loadDissect, loadEvidenceForAlert, segment],
@@ -863,7 +866,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
   const handlePivotWindow = useCallback(
     (event: UnifiedEvent) => {
       if (event.timestampMs === null) return;
-      const clock = formatClockLabel(event.when, event.timestampMs);
+      const clock = formatClockLabel(event.when, event.timestampMs, timeSettings.log_tz);
       const chipLabel = `±${timeSettings.window_seconds}초 @ ${clock}`;
       setTimeWindowFilter({
         centerMs: event.timestampMs,
@@ -881,7 +884,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
         `선택 시각(${clock}) 기준 ±${timeSettings.window_seconds}초 범위를 적용했습니다.`,
       );
     },
-    [segment, timeSettings.window_seconds],
+    [segment, timeSettings.window_seconds, timeSettings.log_tz],
   );
 
   const handlePivotFollowup = useCallback(
@@ -1059,6 +1062,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
         null,
         data.records,
         initialRecord?.record_id ?? null,
+        data.timeline,
       );
     },
     [loadDissect, loadEvidenceForAlert],
@@ -1336,9 +1340,11 @@ export function App({ onOpenGlossary }: AppProps = {}) {
               evidenceLoading={evidenceLoading}
               onEvidencePrev={handleEvidencePrev}
               onEvidenceNext={handleEvidenceNext}
+              onEvidenceJump={jumpToEvidenceIndex}
               highlightedRecordId={highlightedRecordId}
               scrollRequestKey={scrollRequestKey}
               glossary={glossary}
+              timeZone={timeSettings.log_tz}
             />
           )}
         </main>
