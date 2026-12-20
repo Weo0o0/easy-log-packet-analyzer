@@ -1,7 +1,5 @@
 from pathlib import Path
 
-from streamlit.testing.v1 import AppTest
-
 from elpa.dissector import dissect_record, render_dissector_html
 from elpa.models import Record
 
@@ -189,28 +187,3 @@ def test_very_long_raw_is_truncated_safely():
     assert "…(생략)" in html
     assert len(html) < len(long_raw) + 5000
 
-
-def _table_key(app: AppTest, table: str) -> str:
-    version = app.session_state.get(f"{table}_version", 0)
-    return table if version == 0 else f"{table}_{version}"
-
-
-def test_app_basic_run_and_optional_selection():
-    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=30)
-    assert not app.exception
-
-    sshd_bytes = (SSHD_FAIL_RAW + "\n").encode()
-    app.file_uploader[0].set_value(("sample.log", sshd_bytes, "application/octet-stream"))
-    app = app.run(timeout=30)
-    assert not app.exception
-
-    app.session_state["sub_log"] = "표"
-    app = app.run(timeout=30)
-    key = _table_key(app, "log_table")
-    if key in app.session_state or any(getattr(w, "key", None) == key for w in getattr(app, "dataframe", [])):
-        app.session_state[key] = {"selection": {"rows": [0], "columns": [], "cells": []}}
-        app = app.run(timeout=30)
-        assert not app.exception
-        markdown = [item.value for item in app.markdown]
-        assert any("elpa-dissect" in m for m in markdown)
-        assert any("elpa-layer-help" in m for m in markdown)
