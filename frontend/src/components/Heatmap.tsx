@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { CSSProperties } from "react";
 import type { UnifiedEvent } from "../types/api";
 import { formatClockInZone } from "../utils/time";
@@ -25,18 +25,13 @@ interface Cell {
 }
 
 const wrap: CSSProperties = {
-  flexShrink: 0,
-  backgroundColor: "#161a20",
-  border: "1px solid #2a303a",
-  borderRadius: "6px",
-  padding: "8px 10px",
   display: "flex",
   flexDirection: "column",
   gap: "8px",
+  minHeight: 0,
 };
 
 export function Heatmap({ events, timeZone, filter, onFilterChange }: Props) {
-  const [open, setOpen] = useState(false);
 
   const { rows, cols, cellMap, maxCount, timeRange } = useMemo(() => {
     const map = new Map<string, Cell>();
@@ -77,24 +72,7 @@ export function Heatmap({ events, timeZone, filter, onFilterChange }: Props) {
 
   return (
     <div style={wrap} aria-label="히트맵">
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px", color: "#9ca3af" }}>
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          aria-controls="heatmap-panel"
-          style={{
-            padding: "2px 8px",
-            fontSize: "11px",
-            color: "#e5e7eb",
-            backgroundColor: "#1c2129",
-            border: "1px solid #2a303a",
-            borderRadius: "6px",
-            cursor: "pointer",
-          }}
-        >
-          {open ? "히트맵 접기" : "히트맵 펼치기"}
-        </button>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px", color: "#9ca3af", flexWrap: "wrap" }}>
         <span style={{ color: "#e5e7eb", fontWeight: 600 }}>출발지/대상 히트맵</span>
         <span className="mono" style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" }}>{timeRange}</span>
         {filter && (
@@ -113,11 +91,10 @@ export function Heatmap({ events, timeZone, filter, onFilterChange }: Props) {
         )}
       </div>
 
-      {open && (
-        <div id="heatmap-panel" style={{ maxHeight: "140px", overflow: "auto", border: "1px solid #2a303a", borderRadius: "6px", backgroundColor: "#0f1115" }}>
-          {rows.length === 0 || cols.length === 0 ? (
-            <div style={{ padding: "16px", fontSize: "12px", color: "#6b7280", textAlign: "center" }}>표시할 데이터가 없습니다.</div>
-          ) : (
+      <div style={{ maxHeight: "180px", overflow: "auto", border: "1px solid #2a303a", borderRadius: "6px", backgroundColor: "#0f1115" }}>
+        {rows.length === 0 || cols.length === 0 ? (
+          <div style={{ padding: "16px", fontSize: "12px", color: "#6b7280", textAlign: "center" }}>표시할 데이터가 없습니다.</div>
+        ) : (
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11px", minWidth: "480px" }}>
               <thead>
                 <tr>
@@ -168,9 +145,8 @@ export function Heatmap({ events, timeZone, filter, onFilterChange }: Props) {
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

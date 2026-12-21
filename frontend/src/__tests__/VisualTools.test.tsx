@@ -141,7 +141,6 @@ describe("heatmap filter", () => {
     }
 
     render(<Harness />);
-    await user.click(screen.getByRole("button", { name: "히트맵 펼치기" }));
     const cell = screen.getByRole("button", { name: "1.1.1.1에서 2.2.2.2:80로 2건" });
     await user.click(cell);
     expect(screen.getByTestId("count").textContent).toBe("2");
