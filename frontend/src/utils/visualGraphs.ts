@@ -230,7 +230,7 @@ export function buildRelationGraph(
         key,
         srcIp,
         dstLabel,
-        dstIp: t.dstIp || "대상 정보 없음",
+        dstIp: dstIp || "대상 정보 없음",
         count: 1,
         severity,
         ports: [],

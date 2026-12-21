@@ -20,8 +20,8 @@ vi.mock("../utils/visualGraphs", () => ({
   }),
   buildRelationGraph: vi.fn(() => ({
     nodes: [
-      { id: "src:1.1.1.1", role: "src", count: 2, suspect: "normal" },
-      { id: "dst:2.2.2.2:80", role: "dst", count: 2, suspect: "normal" },
+      { id: "src:1.1.1.1", role: "src", count: 2, suspect: false },
+      { id: "dst:2.2.2.2:80", role: "dst", count: 2, suspect: false },
     ],
     edges: [
       {

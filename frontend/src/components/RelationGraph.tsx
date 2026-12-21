@@ -27,8 +27,7 @@ function severityColor(severity: "normal" | "fail" | "suspect"): string {
 
 function nodeStroke(node: RelationNode, selected: boolean): string {
   if (selected) return "#3b82f6";
-  if (String(node.suspect) === "suspect") return "#ef4444";
-  if (String(node.suspect) === "fail") return "#f59e0b";
+  if (node.suspect) return "#ef4444";
   return "#4b5563";
 }
 
