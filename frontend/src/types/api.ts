@@ -258,6 +258,7 @@ export interface InspectorProps {
   loading: boolean;
   error: string | null;
   windowSeconds?: number;
+  timeZone?: string;
   tutorEnabled?: boolean;
   onPivotIp?: (ip: string) => void;
   onPivotWindow?: (event: UnifiedEvent) => void;
