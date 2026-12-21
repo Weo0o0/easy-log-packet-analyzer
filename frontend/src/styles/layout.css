@@ -916,18 +916,24 @@
 
 /* Unsupported Log Notice card */
 .unsupported-log-notice {
-  background-color: var(--bg-app);
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background-color: var(--bg-panel);
   border: var(--border);
   border-radius: var(--radius);
   color: var(--text-primary);
   font-size: 12px;
   word-break: keep-all;
   margin: 10px;
+  padding: 14px 16px;
   max-width: calc(100% - 20px);
 }
 
-.unsupported-log-notice [role="alert"] {
-  padding: 14px 16px;
+.unsupported-log__reason {
+  margin: 0 0 6px 0;
+  color: var(--text-primary);
+  word-break: keep-all;
 }
 
 .unsupported-log__title {
@@ -961,21 +967,22 @@
   padding: 0;
   list-style: none;
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .unsupported-log__format-item {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
   font-size: 11px;
   color: var(--text-primary);
   word-break: keep-all;
 }
 
 .unsupported-log__format-name {
-  flex: 1;
+  flex: 0 0 170px;
   word-break: keep-all;
 }
 
@@ -999,11 +1006,11 @@
 }
 
 .unsupported-log__preview-scroll {
-  background-color: var(--bg-panel);
+  background-color: var(--bg-app);
   border: var(--border);
   border-radius: var(--radius);
   overflow: auto;
-  max-height: 120px;
+  max-height: 220px;
   padding: 8px;
   font-family: var(--font-mono);
   font-size: 11px;
@@ -1036,6 +1043,13 @@
   font-size: 11px;
   color: var(--text-secondary);
   word-break: keep-all;
+}
+
+.unsupported-log__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 /* Reuse existing button styles - topbar__btn for card buttons */

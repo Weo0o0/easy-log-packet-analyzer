@@ -220,3 +220,35 @@ def test_unsupported_log_temp_files_cleaned():
 
 
 # vim: ts=4 sts=4 sw=4 et
+
+def test_unsupported_log_packet_only_upload_has_no_notice():
+    """패킷 파일만 올리면 로그 안내(unsupported_log)를 넣지 않는다."""
+    with open("examples/dns_query_answer/dns_query_answer.pcap", "rb") as f:
+        res = client.post("/api/analyze/upload", files={"packet_file": ("dns.pcap", f.read())})
+    assert res.status_code == 200
+    assert not res.json().get("unsupported_log")
+
+
+def test_unsupported_log_preview_has_no_padding():
+    """미리보기는 실제 줄만 돌려주고 빈 줄로 채우지 않는다."""
+    body = 'INFO:     127.0.0.1:59722 - "GET /books HTTP/1.1" 200 OK\n<script>alert(1)<\/script>\n'
+    res = _upload(body.encode())
+    preview = res.json()["unsupported_log"]["preview_lines"]
+    assert preview == ['INFO:     127.0.0.1:59722 - "GET /books HTTP/1.1" 200 OK', "<script>alert(1)<\/script>"]
+
+
+def test_unsupported_log_preview_limited_to_20_lines():
+    many = b"".join(b"Line %d\n" % i for i in range(30))
+    preview = _upload(many).json()["unsupported_log"]["preview_lines"]
+    assert len(preview) == 20
+
+
+def test_unsupported_log_temp_files_removed_after_request():
+    import glob
+    import os
+    import tempfile as _tf
+    pattern = os.path.join(_tf.gettempdir(), "elpa_*")
+    before = set(glob.glob(pattern))
+    res = _upload(b'INFO:     127.0.0.1:59722 - "GET /books HTTP/1.1" 200 OK\n')
+    assert res.status_code == 200
+    assert set(glob.glob(pattern)) <= before

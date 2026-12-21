@@ -8,7 +8,6 @@ export interface UnsupportedLogNotice {
   reason: string;
   preview_lines: string[];
   preview_truncated: boolean;
-  log_name: string;
 }
 
 export interface ExportCsvPayload {

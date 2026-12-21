@@ -288,6 +288,8 @@ def _make_preview_lines(content: bytes, max_lines: int = 20, max_len: int = 240)
     """
     decoded = content.decode("utf-8", errors="replace")
     lines = decoded.split("\n")
+    if lines and lines[-1] == "" and decoded.endswith("\n"):
+        lines.pop()
 
     preview_lines: list[str] = []
     truncated = False
@@ -318,10 +320,6 @@ def _make_preview_lines(content: bytes, max_lines: int = 20, max_len: int = 240)
     # If there are more lines than max_lines, truncated
     if more_lines:
         truncated = True
-
-    # Pad with empty strings if fewer than max_lines
-    while len(preview_lines) < max_lines:
-        preview_lines.append("")
 
     return preview_lines, truncated
 
@@ -494,12 +492,13 @@ async def analyze_upload(
         except (ValueError, OSError):
             raise HTTPException(400, "업로드한 파일을 분석할 수 없습니다")
 
-        has_log_records = data.get("_logs") and len(data["_logs"]) > 0
-        unsupported_log = _make_unsupported_log(
-            paths["log"].read_bytes() if paths.get("log") else b"",
-            log_type,
-            has_log_records,
-        )
+        unsupported_log = None
+        if paths.get("log"):
+            unsupported_log = _make_unsupported_log(
+                paths["log"].read_bytes(),
+                log_type,
+                bool(data.get("_logs")),
+            )
 
         for key in ("_logs", "_packets", "_alerts", "_rules", "_settings", "_log_type"):
             del data[key]
