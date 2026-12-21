@@ -12,7 +12,16 @@ import { EvidenceGroupList } from "./EvidenceGroupList";
 import { EvidenceNavBar } from "./EvidenceNavBar";
 import { FlowView } from "./FlowView";
 import { Heatmap, type HeatmapFilter } from "./Heatmap";
+import { RelationGraph } from "./RelationGraph";
+import { SequenceDiagram } from "./SequenceDiagram";
 import { TimelineBar, buildTimelineBuckets } from "./TimelineBar";
+import { VisualPanel } from "./VisualPanel";
+import {
+  eventInRelationEdge,
+  eventInRelationNode,
+  type RelationEdge,
+  type RelationNode,
+} from "../utils/visualGraphs";
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
@@ -166,13 +175,16 @@ export function MainView({
 }: MainViewProps) {
   const [selectedBucketIndex, setSelectedBucketIndex] = useState<number | null>(null);
   const [heatmapFilter, setHeatmapFilter] = useState<HeatmapFilter | null>(null);
+  const [relationFilter, setRelationFilter] = useState<{
+    key: string;
+    node?: RelationNode;
+    edge?: RelationEdge;
+  } | null>(null);
 
   useEffect(() => {
     setSelectedBucketIndex(null);
-  }, [segment, searchQuery]);
-
-  useEffect(() => {
     setHeatmapFilter(null);
+    setRelationFilter(null);
   }, [segment, searchQuery]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -208,11 +220,19 @@ export function MainView({
   }, [buckets, effectiveBucketIndex, segmentFilteredEvents]);
 
   const visibleEvents = useMemo(() => {
-    if (!heatmapFilter) return bucketFilteredEvents;
-    return bucketFilteredEvents.filter(
-      (ev) => srcOf(ev) === heatmapFilter.srcIp && dstOf(ev) === heatmapFilter.dstLabel,
-    );
-  }, [bucketFilteredEvents, heatmapFilter]);
+    let result = bucketFilteredEvents;
+    if (heatmapFilter) {
+      result = result.filter(
+        (ev) => srcOf(ev) === heatmapFilter.srcIp && dstOf(ev) === heatmapFilter.dstLabel,
+      );
+    }
+    if (relationFilter?.node) {
+      result = result.filter((ev) => eventInRelationNode(ev, relationFilter.node!, segmentFilteredEvents));
+    } else if (relationFilter?.edge) {
+      result = result.filter((ev) => eventInRelationEdge(ev, relationFilter.edge!, segmentFilteredEvents));
+    }
+    return result;
+  }, [bucketFilteredEvents, heatmapFilter, relationFilter]);
 
   const visibleConversations = useMemo(() => {
     const chipTokens = activeChips
@@ -327,13 +347,35 @@ export function MainView({
         selectedBucketIndex={effectiveBucketIndex}
         onSelectBucket={setSelectedBucketIndex}
         timeZone={timeZone}
+        alerts={selectedAlert ? [selectedAlert] : []}
       />
 
-      <Heatmap
-        events={bucketFilteredEvents}
-        timeZone={timeZone}
-        filter={heatmapFilter}
-        onFilterChange={setHeatmapFilter}
+      <VisualPanel
+        relation={
+          <RelationGraph
+            events={segmentFilteredEvents}
+            alerts={selectedAlert ? [selectedAlert] : []}
+            selectedKey={relationFilter?.key ?? null}
+            onSelect={setRelationFilter}
+          />
+        }
+        heatmap={
+          <Heatmap
+            events={bucketFilteredEvents}
+            timeZone={timeZone}
+            filter={heatmapFilter}
+            onFilterChange={setHeatmapFilter}
+          />
+        }
+        sequence={
+          <SequenceDiagram
+            events={segmentFilteredEvents}
+            alerts={selectedAlert ? [selectedAlert] : []}
+            selectedAlert={selectedAlert}
+            selectedRecordId={selectedRecordId}
+            timeZone={timeZone}
+          />
+        }
       />
 
       <div style={summaryStripStyle}>
