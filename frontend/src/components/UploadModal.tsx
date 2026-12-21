@@ -250,15 +250,30 @@ export function UploadModal({
             <label className="upload-modal__label" htmlFor={logInputId}>
               로그 파일 (최대 1개: auth.log, access.log, .evtx, .log, .txt)
             </label>
-            <input
-              ref={logInputRef}
-              id={logInputId}
-              type="file"
-              className="upload-modal__file-input"
-              accept=".log,.txt,.evtx"
-              disabled={submitting}
-              onChange={handleLogFileChange}
-            />
+            <div className="upload-modal__file-row">
+              <input
+                ref={logInputRef}
+                id={logInputId}
+                type="file"
+                className="upload-modal__file-input upload-modal__file-input--hidden"
+                accept=".log,.txt,.evtx"
+                tabIndex={-1}
+                aria-hidden="true"
+                disabled={submitting}
+                onChange={handleLogFileChange}
+              />
+              <button
+                type="button"
+                className="upload-modal__btn"
+                disabled={submitting}
+                onClick={() => logInputRef.current?.click()}
+              >
+                파일 선택
+              </button>
+              <span className="upload-modal__file-name mono">
+                {logFile ? logFile.name : "선택되지 않음"}
+              </span>
+            </div>
             {logFile && (
               <div className="upload-modal__selected">
                 <span className="upload-modal__selected-name mono">
@@ -300,15 +315,30 @@ export function UploadModal({
             <label className="upload-modal__label" htmlFor={packetInputId}>
               패킷 파일 (최대 1개: .pcap, .pcapng)
             </label>
-            <input
-              ref={packetInputRef}
-              id={packetInputId}
-              type="file"
-              className="upload-modal__file-input"
-              accept=".pcap,.pcapng"
-              disabled={submitting}
-              onChange={handlePacketFileChange}
-            />
+            <div className="upload-modal__file-row">
+              <input
+                ref={packetInputRef}
+                id={packetInputId}
+                type="file"
+                className="upload-modal__file-input upload-modal__file-input--hidden"
+                accept=".pcap,.pcapng"
+                tabIndex={-1}
+                aria-hidden="true"
+                disabled={submitting}
+                onChange={handlePacketFileChange}
+              />
+              <button
+                type="button"
+                className="upload-modal__btn"
+                disabled={submitting}
+                onClick={() => packetInputRef.current?.click()}
+              >
+                파일 선택
+              </button>
+              <span className="upload-modal__file-name mono">
+                {packetFile ? packetFile.name : "선택되지 않음"}
+              </span>
+            </div>
             {packetFile && (
               <div className="upload-modal__selected">
                 <span className="upload-modal__selected-name mono">
