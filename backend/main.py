@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 import tempfile
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
@@ -279,6 +280,130 @@ def _safe_upload_suffix(filename: str | None) -> str:
     return suffix if suffix in _ALLOWED_SUFFIXES else ".dat"
 
 
+def _make_preview_lines(content: bytes, max_lines: int = 20, max_len: int = 240) -> tuple[list[str], bool]:
+    """Generate preview lines from raw bytes.
+
+    Returns (preview_lines, preview_truncated).
+    preview_truncated is True if total lines > max_lines or any line was truncated.
+    """
+    decoded = content.decode("utf-8", errors="replace")
+    lines = decoded.split("\n")
+    if lines and lines[-1] == "" and decoded.endswith("\n"):
+        lines.pop()
+
+    preview_lines: list[str] = []
+    truncated = False
+
+    # Check if total lines exceed max_lines
+    more_lines = len(lines) > max_lines
+
+    for i, line in enumerate(lines):
+        if i >= max_lines:
+            break
+        # Remove NUL bytes
+        clean = line.replace("\x00", "")
+        # Replace control chars (except \t) with \xHH
+        cleaned = ""
+        for ch in clean:
+            if ch == "\t":
+                cleaned += "\t"
+            elif ord(ch) < 0x20:
+                cleaned += f"\\x{ord(ch):02x}"
+            else:
+                cleaned += ch
+        # Truncate if longer than max_len
+        if len(cleaned) > max_len:
+            cleaned = cleaned[:max_len] + "…"
+            truncated = True
+        preview_lines.append(cleaned)
+
+    # If there are more lines than max_lines, truncated
+    if more_lines:
+        truncated = True
+
+    return preview_lines, truncated
+
+
+def _make_unsupported_log(content: bytes, log_type: str, has_records: bool) -> dict | None:
+    """Build unsupported_log dict when parsed records are 0.
+
+    Returns None if has_records is True (supported log, no unsupported_log needed).
+    """
+    if has_records:
+        return None
+
+    stripped = content.strip()
+
+    # 1. Empty
+    if not stripped:
+        preview_lines, preview_truncated = _make_preview_lines(content)
+        return {
+            "reason_code": "empty",
+            "reason": "올린 로그 파일이 비어 있어 읽을 내용이 없습니다.",
+            "preview_lines": preview_lines,
+            "preview_truncated": preview_truncated,
+        }
+
+    # 2. Binary check: NUL bytes, high replacement char ratio, high control char ratio
+    has_nul = b"\x00" in content
+    decoded = content.decode("utf-8", errors="replace")
+    ff_ratio = decoded.count("\ufffd") / len(decoded) if decoded else 0
+    ctl_chars = sum(1 for c in decoded if c not in "\t\n\r" and ord(c) < 0x20)
+    ctl_ratio = ctl_chars / len(decoded) if decoded else 0
+
+    if has_nul or ff_ratio > 0.1 or ctl_ratio > 0.3:
+        preview_lines, preview_truncated = _make_preview_lines(content)
+        return {
+            "reason_code": "binary",
+            "reason": "텍스트 로그로 읽을 수 없는 파일입니다(바이너리 파일일 수 있습니다).",
+            "preview_lines": preview_lines,
+            "preview_truncated": preview_truncated,
+        }
+
+    # 3. Check timestamp patterns in first 5 lines
+    lines = decoded.split("\n")
+    timestamp_patterns = [
+        r"^[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}",  # syslog: Nov 23 22:27:00
+        r"^\d{4}-\d{2}-\d{2}",  # ISO date: 2026-11-23
+        r"^\[",  # bracketed: [23/Nov/2026:22:27:00
+        r"^\d{2}/[A-Za-z]{3}/\d{4}",  # DD/Mon/YYYY: 23/Nov/2026
+    ]
+
+    has_timestamp = False
+    for line in lines[:5]:
+        for pattern in timestamp_patterns:
+            if re.search(pattern, line):
+                has_timestamp = True
+                break
+        if has_timestamp:
+            break
+
+    # 4. Determine reason based on timestamp presence
+    if not has_timestamp:
+        # missing_timestamp
+        preview_lines, preview_truncated = _make_preview_lines(content)
+        reason = "줄에 날짜·시각이 없어 지원하는 로그 형식으로 읽을 수 없습니다. 개발 서버 콘솔 로그처럼 시각이 없는 로그는 지원하지 않습니다."
+        return {
+            "reason_code": "missing_timestamp",
+            "reason": reason,
+            "preview_lines": preview_lines,
+            "preview_truncated": preview_truncated,
+        }
+    else:
+        # format_mismatch
+        if log_type == "evtx":
+            reason = "Windows .evtx 형식과 맞지 않아 읽은 줄이 없습니다."
+        else:
+            reason = "표준 Linux auth.log(sshd) 또는 Apache/Nginx access.log 형식과 맞지 않아 읽은 줄이 없습니다."
+        preview_lines, preview_truncated = _make_preview_lines(content)
+        return {
+            "reason_code": "format_mismatch",
+            "reason": reason,
+            "preview_lines": preview_lines,
+            "preview_truncated": preview_truncated,
+        }
+
+
 def _parse_record(raw_rec: Any) -> Record:
     if not isinstance(raw_rec, dict) or not set(raw_rec).issubset({"line_number", "kind", "fields", "raw"}):
         raise HTTPException(400, "record 형식이 올바르지 않습니다")
@@ -366,8 +491,21 @@ async def analyze_upload(
             )
         except (ValueError, OSError):
             raise HTTPException(400, "업로드한 파일을 분석할 수 없습니다")
+
+        unsupported_log = None
+        if paths.get("log"):
+            unsupported_log = _make_unsupported_log(
+                paths["log"].read_bytes(),
+                log_type,
+                bool(data.get("_logs")),
+            )
+
         for key in ("_logs", "_packets", "_alerts", "_rules", "_settings", "_log_type"):
             del data[key]
+
+        if unsupported_log is not None:
+            data["unsupported_log"] = unsupported_log
+
         return data
     finally:
         for path in paths.values():

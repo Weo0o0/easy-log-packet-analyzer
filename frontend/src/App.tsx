@@ -29,6 +29,7 @@ import type {
   TimeSettings,
   UnifiedEvent,
 } from "./types/api";
+import UnsupportedLogNotice from "./components/UnsupportedLogNotice";
 
 export interface AppProps {
   onOpenGlossary?: () => void;
@@ -1318,7 +1319,41 @@ export function App({ onOpenGlossary }: AppProps = {}) {
         />
 
         <main className="main-pane" aria-label="이벤트 작업 공간">
-          {analysisLoading && !analysis ? (
+          {analysis?.unsupported_log ? (
+            <>
+              <UnsupportedLogNotice
+                notice={analysis.unsupported_log}
+                logName={analysis.log_name}
+                onUploadAnother={() => setUploadOpen(true)}
+                onResetToDefaultScenario={() => void loadScenario(DEFAULT_SCENARIO_ID)}
+              />
+              {analysis.records.length > 0 ? (
+                <MainView
+                  events={filteredEvents}
+                  conversations={analysis?.conversations ?? []}
+                  segment={segment}
+                  onSegmentChange={setSegment}
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
+                  activeChips={activeChips}
+                  onRemoveChip={handleRemoveChip}
+                  selectedRecordId={selectedRecord?.record_id ?? null}
+                  onSelectRecord={handleSelectRecord}
+                  selectedAlert={selectedAlert}
+                  evidenceSteps={evidenceSteps}
+                  evidenceIndex={evidenceIndex}
+                  evidenceLoading={evidenceLoading}
+                  onEvidencePrev={handleEvidencePrev}
+                  onEvidenceNext={handleEvidenceNext}
+                  onEvidenceJump={jumpToEvidenceIndex}
+                  highlightedRecordId={highlightedRecordId}
+                  scrollRequestKey={scrollRequestKey}
+                  glossary={glossary}
+                  timeZone={timeSettings.log_tz}
+                />
+              ) : null}
+            </>
+          ) : analysisLoading && !analysis ? (
             <div className="main-pane__loading" role="status">
               예시 사건을 분석하는 중입니다...
             </div>
