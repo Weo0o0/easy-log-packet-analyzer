@@ -1,4 +1,6 @@
 :root {
+  color-scheme: dark;
+  scrollbar-color: #4b5563 #161a20;
   --bg-app: #0f1115;
   --bg-panel: #161a20;
   --bg-elevated: #1c2129;
@@ -41,6 +43,7 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
+  overflow: hidden;
   background-color: var(--bg-app);
   color: var(--text-primary);
   font-family: var(--font-sans);

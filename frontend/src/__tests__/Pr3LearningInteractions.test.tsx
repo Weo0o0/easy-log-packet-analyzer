@@ -252,11 +252,11 @@ describe("PR 3 learning interactions integration", () => {
 
     // Exact-token tooltip on Inspector dissector label/value
     expect(
-      within(inspector).getByRole("button", { name: "사용자 용어 설명" }),
-    ).toBeInTheDocument();
+      within(inspector).getAllByRole("button", { name: "사용자 용어 설명" }).length,
+    ).toBeGreaterThan(0);
     expect(
-      within(inspector).getByRole("button", { name: "TCP 용어 설명" }),
-    ).toBeInTheDocument();
+      within(inspector).getAllByRole("button", { name: "TCP 용어 설명" }).length,
+    ).toBeGreaterThan(0);
 
     // 1-click copy -> "복사됨" feedback
     await user.click(

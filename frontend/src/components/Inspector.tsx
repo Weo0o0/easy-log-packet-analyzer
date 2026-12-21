@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { translateQuery } from "../api/client";
 import type { InspectorProps, QueryTranslateResponse } from "../types/api";
 import { lookupExactGlossaryTerm } from "../utils/glossary";
+import { formatRecordTime } from "../utils/time";
 import { GlossaryTooltip } from "./GlossaryTooltip";
 import { QueryCopyPanel } from "./QueryCopyPanel";
 
@@ -76,6 +77,37 @@ const dotStyle: CSSProperties = {
   flexShrink: 0,
 };
 
+function buildContextNote(
+  selectedRecord: InspectorProps["selectedRecord"],
+  selectedAlert: InspectorProps["selectedAlert"],
+): string {
+  if (!selectedRecord) return "";
+  const why = selectedAlert?.why?.trim() || "";
+  const verdict = selectedAlert?.verdict?.trim() || "";
+  const verdictReason = selectedAlert?.verdict_reason?.trim() || "";
+  const status = selectedRecord.fields.status?.trim() || "";
+  const kind = selectedRecord.kind.trim();
+  const verdictNote =
+    verdict === "후속 성공 없음"
+      ? "성공 흐름이 확인되지 않아 의심 기록으로 남습니다."
+      : verdict === "침해 의심 (성공 확인)"
+        ? "후속 성공까지 확인되어 침해 의심 기록입니다."
+        : verdict === "추가 확인 필요"
+          ? "정상인지 의심인지 더 확인해야 합니다."
+          : "";
+  const recordNote =
+    status === "200"
+      ? "응답 상태 200이라 요청이 성공했습니다."
+      : status
+        ? `응답 상태 ${status}인 요청입니다.`
+        : kind.includes("성공")
+          ? "로그인 성공 기록입니다."
+          : kind.includes("실패")
+            ? "로그인 실패 기록입니다."
+            : `${kind} 기록입니다.`;
+  return [why, verdictNote, verdictReason, recordNote].filter(Boolean).join(" ");
+}
+
 const statusBoxStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
@@ -96,6 +128,7 @@ export function Inspector({
   loading,
   error,
   windowSeconds = 5,
+  timeZone = "Asia/Seoul",
   tutorEnabled = true,
   onPivotIp,
   onPivotWindow,
@@ -185,6 +218,7 @@ export function Inspector({
   const tutorCaution =
     selectedAlert?.caution?.trim() ||
     "단일 기록만으로 공격을 단정하지 말고 정상 작업 여부를 함께 확인하세요.";
+  const contextNote = buildContextNote(selectedRecord, selectedAlert);
 
   return (
     <aside className="inspector-pane inspector" aria-label="선택한 기록 해부" style={asideStyle}>
@@ -244,6 +278,24 @@ export function Inspector({
               <pre className="monospace" style={rawBoxStyle}>
                 {selectedRecord.raw}
               </pre>
+            </section>
+          )}
+
+          {selectedRecord && (
+            <section aria-label="맥락 설명" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <h3 style={sectionTitleStyle}>이 줄 맥락</h3>
+              <div
+                style={{
+                  padding: "10px",
+                  backgroundColor: "#1c2129",
+                  border: "1px solid #2a303a",
+                  borderRadius: "6px",
+                }}
+              >
+                <p style={{ margin: 0, fontSize: "12px", lineHeight: 1.5, color: "#d1d5db" }}>
+                  {contextNote}
+                </p>
+              </div>
             </section>
           )}
 
@@ -353,6 +405,11 @@ export function Inspector({
                     piece.text,
                     glossary,
                   );
+                  const epochTime =
+                    piece.label === "시각" &&
+                    /^-?\d+(?:\.\d+)?$/.test(piece.text.trim())
+                      ? formatRecordTime(piece.text.trim(), timeZone)
+                      : null;
                   return (
                     <li
                       key={`${piece.number}-${piece.label}`}
@@ -407,7 +464,26 @@ export function Inspector({
                           wordBreak: "break-all",
                         }}
                       >
-                        {exactTextMatch ? (
+                        {epochTime ? (
+                          <>
+                            <span style={{ wordBreak: "normal" }}>
+                              {epochTime.primary}
+                            </span>
+                            {epochTime.secondary && (
+                              <span
+                                style={{
+                                  display: "block",
+                                  marginTop: "2px",
+                                  color: "#9ca3af",
+                                  fontSize: "10px",
+                                  wordBreak: "normal",
+                                }}
+                              >
+                                {epochTime.secondary}
+                              </span>
+                            )}
+                          </>
+                        ) : exactTextMatch ? (
                           <GlossaryTooltip
                             text={piece.text}
                             term={exactTextMatch.term}

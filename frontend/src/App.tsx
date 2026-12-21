@@ -1357,6 +1357,7 @@ export function App({ onOpenGlossary }: AppProps = {}) {
           loading={dissectLoading}
           error={dissectError}
           windowSeconds={timeSettings.window_seconds}
+          timeZone={timeSettings.log_tz}
           tutorEnabled={tutorEnabled}
           onPivotIp={handlePivotIp}
           onPivotWindow={handlePivotWindow}

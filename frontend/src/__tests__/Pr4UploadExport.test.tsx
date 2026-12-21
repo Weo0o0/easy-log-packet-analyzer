@@ -271,6 +271,7 @@ describe("PR 4 upload, export, and quiet placeholders", () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText("반복된 로그인 실패 탐지");
+    expect(document.querySelector('input[type="file"]')).toBeNull();
 
     const scenarioSelect = screen.getByLabelText("시나리오");
     const proOption = within(scenarioSelect).getByRole("option", {
