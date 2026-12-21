@@ -47,7 +47,13 @@ export function formatDateTimeInZone(ms: number, timeZone: string): string {
   const msPart = date.getUTCMilliseconds();
   const fraction = msPart > 0 ? `.${String(msPart).padStart(3, "0")}` : "";
   if (parts) {
-    const zone = parts.timeZoneName ? ` ${parts.timeZoneName}` : "";
+    const zoneName =
+      timeZone === "Asia/Seoul"
+        ? "KST"
+        : timeZone === "Asia/Tokyo"
+          ? "JST"
+          : (parts.timeZoneName ?? "");
+    const zone = zoneName ? ` ${zoneName}` : "";
     return `${parts.year}-${pad2(parts.month ?? "00")}-${pad2(parts.day ?? "00")} ${pad2(parts.hour ?? "00")}:${pad2(parts.minute ?? "00")}:${pad2(parts.second ?? "00")}${fraction}${zone}`;
   }
   return date.toISOString().replace("T", " ").replace("Z", " UTC");
@@ -66,12 +72,6 @@ function epochFromRaw(value: string): number | null {
   if (abs >= 1_000_000_000 && abs < 100_000_000_000) return num; // seconds
   if (abs >= 100_000_000_000) return num / 1000; // milliseconds
   return null;
-}
-
-function formatFraction(raw: string): string | null {
-  const match = raw.trim().match(/\.(\d+)$/);
-  if (!match) return null;
-  return match[1].slice(0, 6);
 }
 
 export function formatWhenInZone(when: string | null, timeZone: string): string {

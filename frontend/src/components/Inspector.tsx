@@ -77,82 +77,35 @@ const dotStyle: CSSProperties = {
   flexShrink: 0,
 };
 
-const CONTEXT_VALUE_KEYS = [
-  "srcip",
-  "src",
-  "dst",
-  "sport",
-  "dport",
-  "flags",
-  "status",
-  "method",
-  "user",
-  "service",
-  "proto",
-  "type",
-] as const;
-
-function formatPacketContext(fields: Record<string, string | null>): string {
-  const src = fields.src ?? fields.srcip ?? null;
-  const dst = fields.dst ?? null;
-  const sport = fields.sport ?? fields.srcport ?? null;
-  const dport = fields.dport ?? null;
-  const flags = fields.flags?.trim() || null;
-  const proto = fields.proto?.trim() || fields.service?.trim() || null;
-  const parts: string[] = [];
-  if (src && dst) {
-    const left = sport ? `${src}:${sport}` : src;
-    const right = dport ? `${dst}:${dport}` : dst;
-    parts.push(`${left}에서 ${right}로 보낸 패킷입니다.`);
-  } else if (src) {
-    parts.push(`${src}에서 보낸 패킷입니다.`);
-  }
-  if (proto) parts.push(`프로토콜은 ${proto}입니다.`);
-  if (flags) parts.push(`플래그 ${flags}가 보여 연결 상태를 확인할 수 있습니다.`);
-  return parts.join(" ").trim();
-}
-
-function formatLogContext(fields: Record<string, string | null>, kind: string): string {
-  const src = fields.srcip ?? fields.src ?? null;
-  const user = fields.user ?? null;
-  const status = fields.status ?? null;
-  const method = fields.method ?? null;
-  const path = fields.path ?? null;
-  const parts: string[] = [];
-  if (kind.includes("sshd")) {
-    parts.push("SSH 인증 로그입니다.");
-    if (user && src) parts.push(`${src}에서 ${user} 계정으로 시도한 기록입니다.`);
-    else if (src) parts.push(`${src}에서 온 접속 기록입니다.`);
-  } else if (kind === "access.log" || method || path) {
-    parts.push("웹 접근 로그입니다.");
-    const req = [method, path].filter(Boolean).join(" ");
-    if (src && req) parts.push(`${src}의 ${req} 요청입니다.`);
-    else if (src) parts.push(`${src}에서 온 요청입니다.`);
-    if (status) parts.push(`응답 상태는 ${status}입니다.`);
-  } else {
-    parts.push("로그 기록입니다.");
-    if (src) parts.push(`출발지는 ${src}입니다.`);
-    if (user) parts.push(`계정은 ${user}입니다.`);
-  }
-  return parts.join(" ").trim();
-}
-
 function buildContextNote(
   selectedRecord: InspectorProps["selectedRecord"],
-  selectedEvent: InspectorProps["selectedEvent"],
-  timeZone: string,
+  selectedAlert: InspectorProps["selectedAlert"],
 ): string {
   if (!selectedRecord) return "";
-  const time = formatRecordTime(selectedEvent?.when ?? null, timeZone).primary;
-  const base =
-    selectedRecord.source === "packet"
-      ? formatPacketContext(selectedRecord.fields)
-      : formatLogContext(selectedRecord.fields, selectedRecord.kind);
-  const extra = time !== "-"
-    ? ` 선택 시간대 기준 시각은 ${time}입니다.`
-    : "";
-  const tail = " 같은 출발지·같은 시각대의 전후 기록과 함께 비교해 보세요.";
-  return `${base}${extra}${tail}`.trim();
+  const why = selectedAlert?.why?.trim() || "";
+  const verdict = selectedAlert?.verdict?.trim() || "";
+  const verdictReason = selectedAlert?.verdict_reason?.trim() || "";
+  const status = selectedRecord.fields.status?.trim() || "";
+  const kind = selectedRecord.kind.trim();
+  const verdictNote =
+    verdict === "후속 성공 없음"
+      ? "성공 흐름이 확인되지 않아 의심 기록으로 남습니다."
+      : verdict === "침해 의심 (성공 확인)"
+        ? "후속 성공까지 확인되어 침해 의심 기록입니다."
+        : verdict === "추가 확인 필요"
+          ? "정상인지 의심인지 더 확인해야 합니다."
+          : "";
+  const recordNote =
+    status === "200"
+      ? "응답 상태 200이라 요청이 성공했습니다."
+      : status
+        ? `응답 상태 ${status}인 요청입니다.`
+        : kind.includes("성공")
+          ? "로그인 성공 기록입니다."
+          : kind.includes("실패")
+            ? "로그인 실패 기록입니다."
+            : `${kind} 기록입니다.`;
+  return [why, verdictNote, verdictReason, recordNote].filter(Boolean).join(" ");
 }
 
 const statusBoxStyle: CSSProperties = {
@@ -265,14 +218,7 @@ export function Inspector({
   const tutorCaution =
     selectedAlert?.caution?.trim() ||
     "단일 기록만으로 공격을 단정하지 말고 정상 작업 여부를 함께 확인하세요.";
-  const contextNote = buildContextNote(selectedRecord, selectedEvent, timeZone);
-  const recordTime = formatRecordTime(selectedEvent?.when ?? null, timeZone);
-  const contextPairs = selectedRecord
-    ? CONTEXT_VALUE_KEYS.flatMap((key) => {
-        const value = selectedRecord.fields[key];
-        return value ? [{ key, value }] : [];
-      }).slice(0, 6)
-    : [];
+  const contextNote = buildContextNote(selectedRecord, selectedAlert);
 
   return (
     <aside className="inspector-pane inspector" aria-label="선택한 기록 해부" style={asideStyle}>
@@ -344,63 +290,11 @@ export function Inspector({
                   backgroundColor: "#1c2129",
                   border: "1px solid #2a303a",
                   borderRadius: "6px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "8px",
                 }}
               >
                 <p style={{ margin: 0, fontSize: "12px", lineHeight: 1.5, color: "#d1d5db" }}>
                   {contextNote}
                 </p>
-                <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "84px 1fr", gap: "6px 8px", fontSize: "11px" }}>
-                  <dt style={{ margin: 0, color: "#9ca3af" }}>시각</dt>
-                  <dd style={{ margin: 0, color: "#e5e7eb" }}>
-                    <div className="monospace" style={{ fontFamily: MONO_FONT, wordBreak: "normal" }}>{recordTime.primary}</div>
-                    {recordTime.secondary && (
-                      <div className="monospace" style={{ fontFamily: MONO_FONT, marginTop: "2px", color: "#9ca3af", fontSize: "10px", wordBreak: "normal" }}>
-                        {recordTime.secondary}
-                      </div>
-                    )}
-                  </dd>
-                  {contextPairs.map((pair) => {
-                    const label =
-                      pair.key === "srcip" || pair.key === "src"
-                        ? "출발지"
-                        : pair.key === "dst"
-                          ? "목적지"
-                          : pair.key === "sport"
-                            ? "출발 포트"
-                            : pair.key === "dport"
-                              ? "목적 포트"
-                              : pair.key === "flags"
-                                ? "플래그"
-                                : pair.key === "status"
-                                  ? "상태 코드"
-                                  : pair.key === "method"
-                                    ? "메서드"
-                                    : pair.key === "user"
-                                      ? "사용자"
-                                      : pair.key === "service"
-                                        ? "서비스"
-                                        : pair.key === "proto"
-                                          ? "프로토콜"
-                                          : "종류";
-                    return (
-                      <div key={pair.key} style={{ display: "contents" }}>
-                        <dt style={{ margin: 0, color: "#9ca3af" }}>
-                          <GlossaryTooltip text={label} glossary={glossary} />
-                        </dt>
-                        <dd className="monospace" style={{ margin: 0, color: "#e5e7eb", fontFamily: MONO_FONT, wordBreak: "break-all" }}>
-                          {pair.key === "sport" || pair.key === "dport" || pair.key === "flags" ? (
-                            <GlossaryTooltip text={pair.value} glossary={glossary} mono />
-                          ) : (
-                            pair.value
-                          )}
-                        </dd>
-                      </div>
-                    );
-                  })}
-                </dl>
               </div>
             </section>
           )}
@@ -511,6 +405,11 @@ export function Inspector({
                     piece.text,
                     glossary,
                   );
+                  const epochTime =
+                    piece.label === "시각" &&
+                    /^-?\d+(?:\.\d+)?$/.test(piece.text.trim())
+                      ? formatRecordTime(piece.text.trim(), timeZone)
+                      : null;
                   return (
                     <li
                       key={`${piece.number}-${piece.label}`}
@@ -565,7 +464,26 @@ export function Inspector({
                           wordBreak: "break-all",
                         }}
                       >
-                        {exactTextMatch ? (
+                        {epochTime ? (
+                          <>
+                            <span style={{ wordBreak: "normal" }}>
+                              {epochTime.primary}
+                            </span>
+                            {epochTime.secondary && (
+                              <span
+                                style={{
+                                  display: "block",
+                                  marginTop: "2px",
+                                  color: "#9ca3af",
+                                  fontSize: "10px",
+                                  wordBreak: "normal",
+                                }}
+                              >
+                                {epochTime.secondary}
+                              </span>
+                            )}
+                          </>
+                        ) : exactTextMatch ? (
                           <GlossaryTooltip
                             text={piece.text}
                             term={exactTextMatch.term}
