@@ -914,7 +914,157 @@
   color: var(--text-primary);
 }
 
-/* PR 4: UploadModal dialog */
+/* Unsupported Log Notice card */
+.unsupported-log-notice {
+  background-color: var(--bg-app);
+  border: var(--border);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  font-size: 12px;
+  word-break: keep-all;
+  margin: 10px;
+  max-width: calc(100% - 20px);
+}
+
+.unsupported-log-notice [role="alert"] {
+  padding: 14px 16px;
+}
+
+.unsupported-log__title {
+  margin: 0 0 8px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: keep-all;
+}
+
+.unsupported-log__log-name {
+  margin: 4px 0 12px 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  word-break: keep-all;
+}
+
+.unsupported-log__formats-heading {
+  margin: 0 0 8px 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  word-break: keep-all;
+}
+
+.unsupported-log__formats-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.unsupported-log__format-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-primary);
+  word-break: keep-all;
+}
+
+.unsupported-log__format-name {
+  flex: 1;
+  word-break: keep-all;
+}
+
+.unsupported-log__format-example {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: keep-all;
+}
+
+.unsupported-log__preview-wrapper {
+  margin: 10px 0;
+}
+
+.unsupported-log__preview-heading {
+  margin: 0 0 6px 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  word-break: keep-all;
+}
+
+.unsupported-log__preview-scroll {
+  background-color: var(--bg-panel);
+  border: var(--border);
+  border-radius: var(--radius);
+  overflow: auto;
+  max-height: 120px;
+  padding: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  word-break: keep-all;
+}
+
+.unsupported-log__preview-code {
+  margin: 0;
+  padding: 0;
+  display: block;
+}
+
+.unsupported-log__preview-line {
+  margin: 0;
+  padding: 2px 0;
+  white-space: pre-wrap;
+  word-break: keep-all;
+}
+
+.unsupported-log__hint {
+  margin: 4px 0 0 0;
+  font-size: 10px;
+  color: var(--text-secondary);
+  word-break: keep-all;
+}
+
+.unsupported-log__empty {
+  margin: 8px 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  word-break: keep-all;
+}
+
+/* Reuse existing button styles - topbar__btn for card buttons */
+.unsupported-log__btn {
+  height: 30px;
+  padding: 0 10px;
+  background-color: var(--bg-app);
+  border: var(--border);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  word-break: keep-all;
+}
+
+.unsupported-log__btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.unsupported-log__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.unsupported-log__btn:disabled {
+  opacity: 0.45;
+  color: var(--text-muted);
+}
 .upload-modal-overlay {
   position: fixed;
   inset: 0;

@@ -1,6 +1,15 @@
 export type VerdictType = "후속 성공 없음" | "침해 의심 (성공 확인)" | "추가 확인 필요";
 export type SegmentKind = "all" | "log" | "packet" | "conversation";
 export type UploadLogType = "sshd" | "access" | "evtx";
+export type UnsupportedLogReasonCode = "empty" | "binary" | "missing_timestamp" | "format_mismatch";
+
+export interface UnsupportedLogNotice {
+  reason_code: UnsupportedLogReasonCode;
+  reason: string;
+  preview_lines: string[];
+  preview_truncated: boolean;
+  log_name: string;
+}
 
 export interface ExportCsvPayload {
   scenario_id?: string | null;
@@ -108,6 +117,7 @@ export interface AnalyzeResponse {
   conversations: ConversationItem[];
   timeline: TimelineItem[];
   summary: AnalyzeSummary;
+  unsupported_log?: UnsupportedLogNotice | null;
 }
 
 export interface DissectPiece {
